@@ -1,23 +1,28 @@
-# HAMID VIDEO AI — Starter v0.1.0
+# HAMID VIDEO AI v0.2.0
 
-First Android project shell for the HAMID VIDEO AI app.
+First functional editing milestone.
 
-## Current working features
-- Native Android home screen
-- Open a video from the phone using Android's document picker
-- Preview the selected video
-- Basic navigation placeholders for AI Studio, projects, and reward center
+## Implemented in this milestone
+- Pick a video from Android's document picker.
+- Preview and playback using AndroidX Media3 ExoPlayer.
+- Trim by entering start/end time in seconds.
+- Export an MP4 using AndroidX Media3 Transformer.
+- Choose the final save location with Android's document picker.
+- No account, subscription, watermark, or network permission is required for basic editing.
 
-## Not implemented yet
-- Timeline editing, trimming, transitions, export/rendering
+## Not yet implemented
+- Multi-clip timeline and clip rearrangement
+- Split tool and non-destructive project save
+- Image/video overlay tracks, text/subtitles, and separate audio tracks
+- Undo/redo
 - AI image/video generation
-- AdMob rewarded ads and secure credit validation
 
-These are deliberately labeled as upcoming features; no paid API or ad SDK is included in this starter.
+These are next milestones, not falsely advertised as working features.
 
 ## Build
-Requires JDK 17, Gradle 8.9, Android SDK platform 35 and build tools.
-Run: `gradle assembleDebug`
-APK: `app/build/outputs/apk/debug/app-debug.apk`
+Requires JDK 17, Gradle 8.9, Android SDK 35.
+Run `gradle assembleDebug`.
+APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
-GitHub Actions workflow is included at `.github/workflows/build.yml`.
+Media3 Transformer documentation:
+https://developer.android.com/media/implement/editing-app
