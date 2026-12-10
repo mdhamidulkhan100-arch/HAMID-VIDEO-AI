@@ -2,6 +2,8 @@ package com.hamid.videoai;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.ClipData;
+import android.view.DragEvent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -220,12 +222,9 @@ public class MainActivity extends Activity {
         LinearLayout vRow = new LinearLayout(this);
         for (int i = 0; i < videos.size(); i++) {
             final int index = i;
-            vRow.addView(clipCard("VIDEO " + (i + 1),
-                    fileName(videos.get(i)), purple,
-                    () -> {
-                        videos.remove(index);
-                        refreshTracks();
-                    }));
+            vRow.addView(clipCard("VIDEO " + (i + 1), fileName(videos.get(i)),
+                    purple, videos, index, () -> playMedia(videos.get(index)),
+                    () -> { videos.remove(index); refreshTracks(); }));
         }
         vScroll.addView(vRow);
         videoTrack.addView(vScroll);
@@ -235,12 +234,9 @@ public class MainActivity extends Activity {
         LinearLayout aRow = new LinearLayout(this);
         for (int i = 0; i < audios.size(); i++) {
             final int index = i;
-            aRow.addView(clipCard("AUDIO " + (i + 1),
-                    fileName(audios.get(i)), teal,
-                    () -> {
-                        audios.remove(index);
-                        refreshTracks();
-                    }));
+            aRow.addView(clipCard("AUDIO " + (i + 1), fileName(audios.get(i)),
+                    teal, audios, index, () -> playMedia(audios.get(index)),
+                    () -> { audios.remove(index); refreshTracks(); }));
         }
         aScroll.addView(aRow);
         audioTrack.addView(aScroll);
@@ -250,12 +246,10 @@ public class MainActivity extends Activity {
         LinearLayout iRow = new LinearLayout(this);
         for (int i = 0; i < images.size(); i++) {
             final int index = i;
-            iRow.addView(clipCard("IMAGE " + (i + 1),
-                    fileName(images.get(i)), teal,
-                    () -> {
-                        images.remove(index);
-                        refreshTracks();
-                    }));
+            iRow.addView(clipCard("IMAGE " + (i + 1), fileName(images.get(i)),
+                    teal, images, index,
+                    () -> info("ছবি নির্বাচন করা হয়েছে"),
+                    () -> { images.remove(index); refreshTracks(); }));
         }
         iScroll.addView(iRow);
         imageTrack.addView(iScroll);
@@ -266,29 +260,60 @@ public class MainActivity extends Activity {
         }
     }
 
-    private View clipCard(String title, String filename, int color, Runnable remove) {
+    private View clipCard(String title, String filename, int color,
+                          ArrayList<Uri> items, int index,
+                          Runnable select, Runnable remove) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(9), dp(7), dp(9), dp(7));
         card.setBackground(round(color, 10));
-
-        TextView t = text(title, 11, Color.BLACK, true);
-        card.addView(t);
+        card.setOnClickListener(v -> {
+            card.setBackground(round(Color.rgb(255, 205, 80), 10));
+            select.run();
+        });
+        card.setOnLongClickListener(v -> {
+            ClipData data = ClipData.newPlainText("clip-index", String.valueOf(index));
+            v.startDragAndDrop(data, new View.DragShadowBuilder(v), null, 0);
+            return true;
+        });
+        card.setOnDragListener((v, event) -> {
+            if (event.getAction() == DragEvent.ACTION_DROP) {
+                try {
+                    int from = Integer.parseInt(event.getClipData().getItemAt(0).getText().toString());
+                    int to = index;
+                    if (from >= 0 && from < items.size() && to >= 0 && to < items.size() && from != to) {
+                        Uri moving = items.remove(from);
+                        items.add(to, moving);
+                        refreshTracks();
+                    }
+                } catch (Exception ignored) {}
+                return true;
+            }
+            return true;
+        });
+        card.addView(text(title, 11, Color.BLACK, true));
         TextView f = text(filename, 11, Color.BLACK, false);
         f.setMaxWidth(dp(115));
         f.setMaxLines(2);
         card.addView(f);
-
+        card.addView(text("Tap: Select • Hold: Move", 9, Color.BLACK, false));
         Button x = button("✕ Remove", Color.rgb(235, 235, 245), Color.BLACK);
         x.setTextSize(10);
         x.setOnClickListener(v -> remove.run());
         card.addView(x);
-
-        LinearLayout.LayoutParams p =
-                new LinearLayout.LayoutParams(dp(145), dp(105));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(145), dp(112));
         p.setMargins(dp(4), dp(3), dp(4), dp(3));
         card.setLayoutParams(p);
         return card;
+    }
+
+    private void playMedia(Uri uri) {
+        if (player != null) player.release();
+        player = new ExoPlayer.Builder(this).build();
+        playerView.setPlayer(player);
+        player.setMediaItem(MediaItem.fromUri(uri));
+        player.prepare();
+        player.play();
     }
 
     private String fileName(Uri uri) {
