@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
 
     private final ArrayList<MediaFile> media = new ArrayList<>();
     private final ArrayList<MediaFile> timeline = new ArrayList<>();
+    private final TimelineEngine timelineEngine = new TimelineEngine();
     private final HashSet<String> selected = new HashSet<>();
 
     private LinearLayout root, grid;
@@ -389,7 +390,101 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    private void syncTimelineEngine() {
+        for (TimelineEngine.Track track : timelineEngine.tracks) {
+            track.clips.clear();
+        }
+
+        long videoPosition = 0;
+        long photoPosition = 0;
+
+        for (int i = 0; i < timeline.size(); i++) {
+            MediaFile item = timeline.get(i);
+            String type = item.video
+                    ? TimelineEngine.VIDEO : TimelineEngine.PHOTO;
+
+            long duration = item.video ? 10000 : 5000;
+            long start = item.video ? videoPosition : photoPosition;
+
+            TimelineEngine.Clip clip = new TimelineEngine.Clip(
+                    item.uri.toString(), type, item.name,
+                    item.uri, start, duration);
+
+            timelineEngine.addClip(type, clip);
+
+            if (item.video) videoPosition += duration;
+            else photoPosition += duration;
+        }
+    }
+
+    private void showTimelineTrack(TimelineEngine.Track dataTrack) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(7), dp(6), dp(7), dp(6));
+        row.setBackground(round(Color.rgb(20, 27, 42), 9));
+
+        TextView label = text(dataTrack.name.toUpperCase(),
+                11, white, true);
+        row.addView(label, new LinearLayout.LayoutParams(
+                dp(75), -2));
+
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(true);
+
+        LinearLayout clips = new LinearLayout(this);
+        clips.setGravity(Gravity.CENTER_VERTICAL);
+
+        if (dataTrack.clips.isEmpty()) {
+            clips.addView(text(
+                    dataTrack.type.equals(TimelineEngine.AUDIO)
+                            ? "＋ অডিও যোগ হবে"
+                            : dataTrack.type.equals(TimelineEngine.TEXT)
+                            ? "＋ Text যোগ হবে"
+                            : "＋ Media থেকে যোগ করো",
+                    11, muted, false));
+        }
+
+        for (TimelineEngine.Clip item : dataTrack.clips) {
+            TextView chip = text(
+                    (dataTrack.type.equals(TimelineEngine.VIDEO)
+                            ? "▶ " : "▣ ") + item.name,
+                    11, white, true);
+            chip.setMaxWidth(dp(125));
+            chip.setMaxLines(2);
+            chip.setPadding(dp(9), dp(12), dp(9), dp(12));
+            chip.setBackground(round(
+                    dataTrack.type.equals(TimelineEngine.VIDEO)
+                            ? purple : Color.rgb(36, 116, 105), 8));
+
+            LinearLayout.LayoutParams cp =
+                    new LinearLayout.LayoutParams(-2, -2);
+            cp.setMargins(dp(3), 0, dp(3), 0);
+            clips.addView(chip, cp);
+
+            chip.setOnClickListener(v -> {
+                for (int i = 0; i < timeline.size(); i++) {
+                    if (timeline.get(i).uri.toString().equals(item.id)) {
+                        selectedClipIndex = i;
+                        showEditor();
+                        playMedia(timeline.get(i));
+                        break;
+                    }
+                }
+            });
+        }
+
+        scroll.addView(clips);
+        row.addView(scroll, new LinearLayout.LayoutParams(0, -2, 1));
+
+        LinearLayout.LayoutParams rp =
+                new LinearLayout.LayoutParams(-1, dp(62));
+        rp.setMargins(0, dp(3), 0, dp(3));
+        root.addView(row, rp);
+    }
+
     private void showEditor() {
+        syncTimelineEngine();
         page();
 
         LinearLayout header = new LinearLayout(this);
@@ -414,98 +509,15 @@ public class MainActivity extends Activity {
 
         gap(12);
 
-        LinearLayout trackHeader = new LinearLayout(this);
-        trackHeader.setGravity(Gravity.CENTER_VERTICAL);
+        root.addView(text("MULTI-TRACK TIMELINE",
+                13, white, true));
+        gap(6);
 
-        trackHeader.addView(text("VIDEO TRACK", 14, white, true),
-                new LinearLayout.LayoutParams(0, dp(38), 1));
-
-        trackHeader.addView(text(
-                timeline.size() + " CLIPS", 11, muted, true));
-        root.addView(trackHeader);
-
-        HorizontalScrollView horizontal = new HorizontalScrollView(this);
-        horizontal.setHorizontalScrollBarEnabled(true);
-
-        LinearLayout track = new LinearLayout(this);
-        track.setOrientation(LinearLayout.HORIZONTAL);
-        track.setPadding(dp(5), dp(8), dp(5), dp(8));
-        track.setBackground(round(Color.rgb(20, 27, 42), 10));
-
-        if (timeline.isEmpty()) {
-            track.addView(text("＋ Media থেকে ভিডিও বা ছবি যোগ করো",
-                    13, muted, false));
+        for (TimelineEngine.Track track : timelineEngine.tracks) {
+            showTimelineTrack(track);
         }
 
-        for (int i = 0; i < timeline.size(); i++) {
-            final int index = i;
-            MediaFile item = timeline.get(i);
-
-            LinearLayout clip = new LinearLayout(this);
-            clip.setOrientation(LinearLayout.VERTICAL);
-            clip.setPadding(dp(8), dp(8), dp(8), dp(7));
-            clip.setBackground(round(
-                    index == selectedClipIndex ? purple : panel, 10));
-
-            TextView number = text(
-                    "CLIP " + (i + 1), 10, white, true);
-            clip.addView(number);
-
-            TextView name = text(
-                    (item.video ? "▶ " : "▣ ") + item.name,
-                    12, white, true);
-            name.setMaxLines(2);
-            name.setMinHeight(dp(48));
-            clip.addView(name);
-
-            TextView type = text(
-                    item.video ? "VIDEO" : "IMAGE",
-                    10, muted, true);
-            clip.addView(type);
-
-            LinearLayout actions = new LinearLayout(this);
-            actions.setGravity(Gravity.CENTER);
-
-            Button left = button("◀", Color.DKGRAY, white);
-            left.setEnabled(index > 0);
-            left.setOnClickListener(v -> moveClip(index, index - 1));
-            actions.addView(left, new LinearLayout.LayoutParams(0,
-                    dp(38), 1));
-
-            Button right = button("▶", Color.DKGRAY, white);
-            right.setEnabled(index < timeline.size() - 1);
-            right.setOnClickListener(v -> moveClip(index, index + 1));
-            actions.addView(right, new LinearLayout.LayoutParams(0,
-                    dp(38), 1));
-
-            Button remove = button("✕", Color.rgb(125, 35, 48), white);
-            remove.setOnClickListener(v -> {
-                timeline.remove(index);
-                selectedClipIndex = Math.max(0,
-                        Math.min(selectedClipIndex, timeline.size() - 1));
-                showEditor();
-            });
-            actions.addView(remove, new LinearLayout.LayoutParams(0,
-                    dp(38), 1));
-
-            clip.addView(actions);
-
-            LinearLayout.LayoutParams cp =
-                    new LinearLayout.LayoutParams(dp(155), -2);
-            cp.setMargins(dp(4), 0, dp(4), 0);
-            track.addView(clip, cp);
-
-            clip.setOnClickListener(v -> {
-                selectedClipIndex = index;
-                showEditor();
-                playMedia(item);
-            });
-        }
-
-        horizontal.addView(track);
-        root.addView(horizontal);
-
-        gap(10);
+        gap(8);
 
         Button playSelected = button(
                 "▶ নির্বাচিত ক্লিপ Preview", purple, white);
