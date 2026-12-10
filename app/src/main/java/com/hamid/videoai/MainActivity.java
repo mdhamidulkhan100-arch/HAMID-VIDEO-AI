@@ -3,8 +3,13 @@ package com.hamid.videoai;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 import androidx.annotation.Nullable;
@@ -23,236 +28,304 @@ public class MainActivity extends Activity {
     private final ArrayList<Uri> videos = new ArrayList<>();
     private final ArrayList<Uri> audios = new ArrayList<>();
 
-    private LinearLayout root, videoList, audioList;
+    private LinearLayout root, videoTrack, audioTrack;
     private PlayerView playerView;
     private ExoPlayer player;
     private TextView status;
 
-    private final int bg = Color.rgb(13,18,29);
-    private final int panel = Color.rgb(28,37,53);
-    private final int accent = Color.rgb(77,211,164);
-    private final int muted = Color.rgb(184,195,210);
+    private final int bg = Color.rgb(10, 15, 26);
+    private final int panel = Color.rgb(25, 34, 49);
+    private final int purple = Color.rgb(133, 91, 255);
+    private final int teal = Color.rgb(26, 205, 177);
+    private final int white = Color.WHITE;
+    private final int muted = Color.rgb(165, 178, 198);
 
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
-        showHome();
+        showEditor();
     }
 
-    private void showHome() {
-        page("HAMID VIDEO AI");
-        addText("ভিডিও এডিটর • সংস্করণ 0.3.0", 17, muted);
-        gap(20);
-        addText("আপনার ভিডিও এডিটিং শুরু করুন", 20, Color.WHITE);
-        addButton("＋ নতুন ভিডিও এডিট", accent, Color.BLACK, this::openEditor);
-        addText("একাধিক ভিডিও ও অডিও আলাদাভাবে যোগ করুন।", 13, muted);
-    }
+    private void showEditor() {
+        page();
 
-    private void openEditor() {
-        page("ভিডিও এডিটিং টাইমলাইন");
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = text("HAMID VIDEO AI", 20, white, true);
+        top.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        Button export = button("Export", purple, white);
+        export.setOnClickListener(v -> info("MP4 Export পরবর্তী ধাপে যুক্ত হবে।"));
+        top.addView(export);
+        root.addView(top);
 
+        gap(10);
         playerView = new PlayerView(this);
         playerView.setUseController(true);
-        root.addView(playerView, new LinearLayout.LayoutParams(-1, dp(220)));
+        playerView.setBackgroundColor(Color.BLACK);
+        root.addView(playerView, new LinearLayout.LayoutParams(-1, dp(205)));
+
+        gap(10);
+        LinearLayout time = new LinearLayout(this);
+        time.setGravity(Gravity.CENTER_VERTICAL);
+        time.addView(text("00:00", 13, white, true),
+                new LinearLayout.LayoutParams(0, -2, 1));
+        time.addView(text("1080P", 13, muted, true));
+        root.addView(time);
 
         gap(12);
-        addText("VIDEO TIMELINE", 18, Color.WHITE);
-        addButton("＋ ভিডিও যোগ করুন", accent, Color.BLACK, this::pickVideo);
+        addRuler();
 
-        videoList = new LinearLayout(this);
-        videoList.setOrientation(LinearLayout.VERTICAL);
-        root.addView(videoList);
-
-        gap(18);
-        addText("AUDIO TIMELINE", 18, Color.WHITE);
-        addButton("＋ অডিও যোগ করুন", accent, Color.BLACK, this::pickAudio);
-
-        audioList = new LinearLayout(this);
-        audioList.setOrientation(LinearLayout.VERTICAL);
-        root.addView(audioList);
+        addTrackTitle("VIDEO TRACK", "＋ ভিডিও", this::pickVideo, purple);
+        videoTrack = trackContainer();
+        root.addView(videoTrack);
 
         gap(12);
-        status = addText("প্রথমে ভিডিও যোগ করুন।", 14, muted);
+        addTrackTitle("AUDIO TRACK", "＋ অডিও", this::pickAudio, teal);
+        audioTrack = trackContainer();
+        root.addView(audioTrack);
 
-        addButton("▶ সব ভিডিও Preview", panel, Color.WHITE, this::playAll);
-        addButton("MP4 Export", panel, Color.WHITE,
-                () -> info("একাধিক ভিডিও ও অডিও Export পরবর্তী ধাপে যুক্ত হবে।"));
-        addButton("হোম", panel, Color.WHITE, this::showHome);
+        gap(12);
+        status = text("ভিডিও: ০ | অডিও: ০", 14, muted, false);
+        root.addView(status);
 
-        refreshTimeline();
+        gap(12);
+        LinearLayout tools = new LinearLayout(this);
+        tools.setGravity(Gravity.CENTER);
+        String[] labels = {"Media", "Audio", "Text", "Effect", "Filter", "Adjust", "Speed"};
+        for (String s : labels) {
+            TextView t = text(s, 11, white, true);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(dp(7), dp(12), dp(7), dp(12));
+            tools.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            t.setOnClickListener(v -> {
+                if (s.equals("Media")) pickVideo();
+                else if (s.equals("Audio")) pickAudio();
+                else info(s + " টুল পরবর্তী ধাপে যুক্ত হবে।");
+            });
+        }
+        root.addView(tools);
+
+        Button preview = button("▶ সব ভিডিও Preview", panel, white);
+        preview.setOnClickListener(v -> playAll());
+        root.addView(preview);
+
+        refreshTracks();
+    }
+
+    private void addRuler() {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout ruler = new LinearLayout(this);
+        ruler.setPadding(dp(8), dp(8), dp(8), dp(8));
+        for (int i = 0; i <= 12; i++) {
+            TextView tick = text(String.format("%02d:%02d", i / 2, (i % 2) * 30),
+                    11, muted, false);
+            tick.setGravity(Gravity.CENTER);
+            ruler.addView(tick, new LinearLayout.LayoutParams(dp(68), dp(28)));
+        }
+        scroll.addView(ruler);
+        root.addView(scroll);
+    }
+
+    private void addTrackTitle(String title, String add,
+                               Runnable action, int color) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = text(title, 14, white, true);
+        row.addView(label, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button plus = button(add, color, Color.BLACK);
+        plus.setOnClickListener(v -> action.run());
+        row.addView(plus);
+        root.addView(row);
+    }
+
+    private LinearLayout trackContainer() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(5), dp(7), dp(5), dp(7));
+        box.setBackground(round(panel, 12));
+        return box;
     }
 
     private void pickVideo() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
         i.setType("video/*");
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                   Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(i, PICK_VIDEO);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(Intent.createChooser(i, "Gallery থেকে ভিডিও নির্বাচন করুন"),
+                PICK_VIDEO);
     }
 
     private void pickAudio() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
         i.setType("audio/*");
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                   Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(i, PICK_AUDIO);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(Intent.createChooser(i, "অডিও নির্বাচন করুন"),
+                PICK_AUDIO);
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode,
                                     @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null) return;
 
-        if (resultCode != RESULT_OK || data == null ||
-                data.getData() == null) return;
-
-        Uri uri = data.getData();
-
-        try {
-            getContentResolver().takePersistableUriPermission(
-                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        } catch (Exception ignored) {}
+        ArrayList<Uri> selected = new ArrayList<>();
+        if (data.getClipData() != null) {
+            for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                selected.add(data.getClipData().getItemAt(i).getUri());
+            }
+        } else if (data.getData() != null) {
+            selected.add(data.getData());
+        }
 
         if (requestCode == PICK_VIDEO) {
-            videos.add(uri);
-            refreshTimeline();
-            playAll();
+            for (Uri u : selected) if (!videos.contains(u)) videos.add(u);
         } else if (requestCode == PICK_AUDIO) {
-            audios.add(uri);
-            refreshTimeline();
+            for (Uri u : selected) if (!audios.contains(u)) audios.add(u);
         }
+        refreshTracks();
     }
 
-    private void refreshTimeline() {
-        if (videoList == null || audioList == null) return;
+    private void refreshTracks() {
+        if (videoTrack == null || audioTrack == null) return;
+        videoTrack.removeAllViews();
+        audioTrack.removeAllViews();
 
-        videoList.removeAllViews();
-        audioList.removeAllViews();
-
-        for (int n = 0; n < videos.size(); n++) {
-            final int index = n;
-            addTimelineItem(videoList, "ভিডিও " + (n + 1),
-                () -> {
-                    videos.remove(index);
-                    refreshTimeline();
-                    playAll();
-                });
+        HorizontalScrollView vScroll = new HorizontalScrollView(this);
+        vScroll.setHorizontalScrollBarEnabled(true);
+        LinearLayout vRow = new LinearLayout(this);
+        for (int i = 0; i < videos.size(); i++) {
+            final int index = i;
+            vRow.addView(clipCard("VIDEO " + (i + 1),
+                    fileName(videos.get(i)), purple,
+                    () -> {
+                        videos.remove(index);
+                        refreshTracks();
+                    }));
         }
+        vScroll.addView(vRow);
+        videoTrack.addView(vScroll);
 
-        for (int n = 0; n < audios.size(); n++) {
-            final int index = n;
-            addTimelineItem(audioList, "অডিও " + (n + 1),
-                () -> {
-                    audios.remove(index);
-                    refreshTimeline();
-                });
+        HorizontalScrollView aScroll = new HorizontalScrollView(this);
+        aScroll.setHorizontalScrollBarEnabled(true);
+        LinearLayout aRow = new LinearLayout(this);
+        for (int i = 0; i < audios.size(); i++) {
+            final int index = i;
+            aRow.addView(clipCard("AUDIO " + (i + 1),
+                    fileName(audios.get(i)), teal,
+                    () -> {
+                        audios.remove(index);
+                        refreshTracks();
+                    }));
         }
+        aScroll.addView(aRow);
+        audioTrack.addView(aScroll);
 
         if (status != null) {
-            status.setText("ভিডিও: " + videos.size() +
-                    " টি | অডিও: " + audios.size() + " টি");
+            status.setText("ভিডিও: " + videos.size() + " টি  |  অডিও: " +
+                    audios.size() + " টি");
         }
     }
 
-    private void addTimelineItem(LinearLayout list, String name,
-                                 Runnable deleteAction) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(8), dp(5), dp(8), dp(5));
-        row.setBackgroundColor(panel);
+    private View clipCard(String title, String filename, int color, Runnable remove) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(9), dp(7), dp(9), dp(7));
+        card.setBackground(round(color, 10));
 
-        TextView label = new TextView(this);
-        label.setText(name);
-        label.setTextColor(Color.WHITE);
-        label.setTextSize(15);
-        row.addView(label, new LinearLayout.LayoutParams(0, dp(48), 1));
+        TextView t = text(title, 11, Color.BLACK, true);
+        card.addView(t);
+        TextView f = text(filename, 11, Color.BLACK, false);
+        f.setMaxWidth(dp(115));
+        f.setMaxLines(2);
+        card.addView(f);
 
-        Button remove = new Button(this);
-        remove.setText("মুছুন");
-        remove.setTextSize(12);
-        remove.setAllCaps(false);
-        remove.setOnClickListener(v -> deleteAction.run());
-        row.addView(remove);
+        Button x = button("✕ Remove", Color.rgb(235, 235, 245), Color.BLACK);
+        x.setTextSize(10);
+        x.setOnClickListener(v -> remove.run());
+        card.addView(x);
 
         LinearLayout.LayoutParams p =
-            new LinearLayout.LayoutParams(-1, -2);
-        p.topMargin = dp(5);
-        list.addView(row, p);
+                new LinearLayout.LayoutParams(dp(145), dp(105));
+        p.setMargins(dp(4), dp(3), dp(4), dp(3));
+        card.setLayoutParams(p);
+        return card;
+    }
+
+    private String fileName(Uri uri) {
+        String result = "Media file";
+        Cursor c = null;
+        try {
+            c = getContentResolver().query(uri, null, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                int index = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) result = c.getString(index);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return result;
     }
 
     private void playAll() {
         if (videos.isEmpty()) {
-            info("আগে ভিডিও যোগ করুন।");
+            info("আগে Gallery থেকে ভিডিও যোগ করুন।");
             return;
         }
-
-        if (player != null) {
-            player.release();
-            player = null;
-        }
+        if (player != null) player.release();
 
         player = new ExoPlayer.Builder(this).build();
         playerView.setPlayer(player);
-
         ArrayList<MediaItem> items = new ArrayList<>();
-        for (Uri uri : videos) {
-            items.add(MediaItem.fromUri(uri));
-        }
-
+        for (Uri uri : videos) items.add(MediaItem.fromUri(uri));
         player.setMediaItems(items);
         player.prepare();
         player.play();
-
-        if (status != null) status.setText("ভিডিও Preview চলছে।");
     }
 
-    private void page(String title) {
+    private void page() {
         if (player != null) {
             player.release();
             player = null;
         }
-
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(18), dp(16), dp(22));
+        root.setPadding(dp(12), dp(12), dp(12), dp(20));
         root.setBackgroundColor(bg);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(root);
-        setContentView(scroll);
-
-        TextView heading = addText(title, 23, Color.WHITE);
-        heading.setTypeface(null, 1);
-        gap(12);
+        ScrollView page = new ScrollView(this);
+        page.setFillViewport(true);
+        page.addView(root);
+        setContentView(page);
     }
 
-    private TextView addText(String value, int size, int color) {
+    private TextView text(String value, int size, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(value);
         t.setTextSize(size);
         t.setTextColor(color);
-        root.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        if (bold) t.setTypeface(null, Typeface.BOLD);
         return t;
     }
 
-    private void addButton(String label, int color, int textColor,
-                           Runnable action) {
+    private Button button(String value, int color, int textColor) {
         Button b = new Button(this);
-        b.setText(label);
+        b.setText(value);
         b.setAllCaps(false);
-        b.setTextSize(15);
+        b.setTextSize(13);
         b.setTextColor(textColor);
-        b.setBackgroundTintList(
-            android.content.res.ColorStateList.valueOf(color));
+        b.setBackground(round(color, 10));
+        return b;
+    }
 
-        LinearLayout.LayoutParams p =
-            new LinearLayout.LayoutParams(-1, dp(52));
-        p.topMargin = dp(7);
-        root.addView(b, p);
-        b.setOnClickListener(v -> action.run());
+    private GradientDrawable round(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        return d;
     }
 
     private void gap(int h) {
@@ -261,8 +334,7 @@ public class MainActivity extends Activity {
     }
 
     private int dp(int n) {
-        return (int)(n * getResources().getDisplayMetrics()
-                .density + 0.5f);
+        return (int)(n * getResources().getDisplayMetrics().density + 0.5f);
     }
 
     private void info(String s) {
