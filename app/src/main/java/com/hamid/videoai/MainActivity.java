@@ -24,11 +24,13 @@ public class MainActivity extends Activity {
 
     private static final int PICK_VIDEO = 10;
     private static final int PICK_AUDIO = 11;
+    private static final int PICK_IMAGE = 12;
 
     private final ArrayList<Uri> videos = new ArrayList<>();
+    private final ArrayList<Uri> images = new ArrayList<>();
     private final ArrayList<Uri> audios = new ArrayList<>();
 
-    private LinearLayout root, videoTrack, audioTrack;
+    private LinearLayout root, videoTrack, imageTrack, audioTrack;
     private PlayerView playerView;
     private ExoPlayer player;
     private TextView status;
@@ -85,7 +87,12 @@ public class MainActivity extends Activity {
         root.addView(audioTrack);
 
         gap(12);
-        status = text("ভিডিও: ০ | অডিও: ০", 14, muted, false);
+        addTrackTitle("IMAGE TRACK", "＋ ছবি", this::pickImage, teal);
+        imageTrack = trackContainer();
+        root.addView(imageTrack);
+
+        gap(12);
+        status = text("ভিডিও: ০ | ছবি: ০ | অডিও: ০", 14, muted, false);
         root.addView(status);
 
         gap(12);
@@ -147,22 +154,26 @@ public class MainActivity extends Activity {
         return box;
     }
 
-    private void pickVideo() {
-        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-        i.setType("video/*");
+    private void openMediaPicker(String mime, String title, int requestCode) {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.setType(mime);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        startActivityForResult(Intent.createChooser(i, "Gallery থেকে ভিডিও নির্বাচন করুন"),
-                PICK_VIDEO);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(Intent.createChooser(i, title), requestCode);
+    }
+
+    private void pickVideo() {
+        openMediaPicker("video/*", "Gallery থেকে ভিডিও নির্বাচন করুন", PICK_VIDEO);
+    }
+
+    private void pickImage() {
+        openMediaPicker("image/*", "Gallery থেকে ছবি নির্বাচন করুন", PICK_IMAGE);
     }
 
     private void pickAudio() {
-        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-        i.setType("audio/*");
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        startActivityForResult(Intent.createChooser(i, "অডিও নির্বাচন করুন"),
-                PICK_AUDIO);
+        openMediaPicker("audio/*", "অডিও নির্বাচন করুন", PICK_AUDIO);
     }
 
     @Override
@@ -180,8 +191,18 @@ public class MainActivity extends Activity {
             selected.add(data.getData());
         }
 
+        int permissionFlags = data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        for (Uri u : selected) {
+            try {
+                getContentResolver().takePersistableUriPermission(u, permissionFlags);
+            } catch (Exception ignored) {
+            }
+        }
+
         if (requestCode == PICK_VIDEO) {
             for (Uri u : selected) if (!videos.contains(u)) videos.add(u);
+        } else if (requestCode == PICK_IMAGE) {
+            for (Uri u : selected) if (!images.contains(u)) images.add(u);
         } else if (requestCode == PICK_AUDIO) {
             for (Uri u : selected) if (!audios.contains(u)) audios.add(u);
         }
@@ -189,8 +210,9 @@ public class MainActivity extends Activity {
     }
 
     private void refreshTracks() {
-        if (videoTrack == null || audioTrack == null) return;
+        if (videoTrack == null || imageTrack == null || audioTrack == null) return;
         videoTrack.removeAllViews();
+        imageTrack.removeAllViews();
         audioTrack.removeAllViews();
 
         HorizontalScrollView vScroll = new HorizontalScrollView(this);
@@ -223,9 +245,24 @@ public class MainActivity extends Activity {
         aScroll.addView(aRow);
         audioTrack.addView(aScroll);
 
+        HorizontalScrollView iScroll = new HorizontalScrollView(this);
+        iScroll.setHorizontalScrollBarEnabled(true);
+        LinearLayout iRow = new LinearLayout(this);
+        for (int i = 0; i < images.size(); i++) {
+            final int index = i;
+            iRow.addView(clipCard("IMAGE " + (i + 1),
+                    fileName(images.get(i)), teal,
+                    () -> {
+                        images.remove(index);
+                        refreshTracks();
+                    }));
+        }
+        iScroll.addView(iRow);
+        imageTrack.addView(iScroll);
+
         if (status != null) {
-            status.setText("ভিডিও: " + videos.size() + " টি  |  অডিও: " +
-                    audios.size() + " টি");
+            status.setText("ভিডিও: " + videos.size() + " টি  |  ছবি: " +
+                    images.size() + " টি  |  অডিও: " + audios.size() + " টি");
         }
     }
 
