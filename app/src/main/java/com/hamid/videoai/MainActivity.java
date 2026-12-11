@@ -49,6 +49,9 @@ public class MainActivity extends Activity {
     private ExoPlayer player;
     private PlayerView playerView;
     private int selectedClipIndex = 0;
+    private String selectedClipId = null;
+    private long playheadMs = 0;
+    private TextView timelineInfo;
 
     private static class MediaFile {
         Uri uri;
@@ -391,16 +394,28 @@ public class MainActivity extends Activity {
         int added = 0;
 
         for (MediaFile item : media) {
-            if (selected.contains(item.uri.toString())) {
-                boolean exists = false;
-                for (MediaFile old : timeline) {
-                    if (old.uri.equals(item.uri)) {
-                        exists = true;
-                        break;
-                    }
+            if (!selected.contains(item.uri.toString())) continue;
+
+            boolean exists = false;
+            for (MediaFile old : timeline) {
+                if (old.uri.equals(item.uri)) {
+                    exists = true;
+                    break;
                 }
-                if (!exists) {
+            }
+
+            if (!exists) {
+                String type = item.video
+                        ? TimelineEngine.VIDEO : TimelineEngine.PHOTO;
+                long duration = item.video ? 10000 : 5000;
+
+                TimelineEngine.Clip clip = new TimelineEngine.Clip(
+                        item.uri.toString(), type, item.name,
+                        item.uri, timelineEngine.getDurationMs(), duration);
+
+                if (timelineEngine.addClip(type, clip)) {
                     timeline.add(item);
+                    selectedClipId = clip.id;
                     added++;
                 }
             }
@@ -408,16 +423,15 @@ public class MainActivity extends Activity {
 
         selected.clear();
 
-        if (timeline.isEmpty()) {
-            Toast.makeText(this, "আগে মিডিয়া নির্বাচন করো",
+        if (added == 0) {
+            Toast.makeText(this, "নতুন মিডিয়া নির্বাচন করো",
                     Toast.LENGTH_SHORT).show();
         } else {
-            Toast.makeText(this, added + " টি নতুন মিডিয়া যোগ হয়েছে",
+            Toast.makeText(this, added + " টি মিডিয়া Timeline-এ যোগ হয়েছে",
                     Toast.LENGTH_SHORT).show();
             showEditor();
         }
     }
-
 
     private void syncTimelineEngine() {
         for (TimelineEngine.Track track : timelineEngine.tracks) {
@@ -490,12 +504,19 @@ public class MainActivity extends Activity {
             cp.setMargins(dp(3), 0, dp(3), 0);
             clips.addView(chip, cp);
 
+            chip.setBackground(round(
+                    item.id.equals(selectedClipId)
+                            ? Color.rgb(235, 125, 45)
+                            : dataTrack.type.equals(TimelineEngine.VIDEO)
+                            ? purple : Color.rgb(36, 116, 105), 8));
+
             chip.setOnClickListener(v -> {
-                for (int i = 0; i < timeline.size(); i++) {
-                    if (timeline.get(i).uri.toString().equals(item.id)) {
-                        selectedClipIndex = i;
-                        showEditor();
-                        playMedia(timeline.get(i));
+                selectedClipId = item.id;
+                playheadMs = item.startMs;
+                showEditor();
+                for (MediaFile file : timeline) {
+                    if (file.uri.toString().equals(item.id)) {
+                        playMedia(file);
                         break;
                     }
                 }
@@ -512,7 +533,6 @@ public class MainActivity extends Activity {
     }
 
     private void showEditor() {
-        syncTimelineEngine();
         page();
 
         LinearLayout header = new LinearLayout(this);
@@ -546,6 +566,9 @@ public class MainActivity extends Activity {
         }
 
         gap(8);
+        addTimelineTools();
+
+        gap(8);
 
         Button playSelected = button(
                 "▶ নির্বাচিত ক্লিপ Preview", purple, white);
@@ -567,6 +590,117 @@ public class MainActivity extends Activity {
                 + "   |   নির্বাচিত: "
                 + (timeline.isEmpty() ? "নেই" : (selectedClipIndex + 1)),
                 12, muted, false));
+    }
+
+    private TimelineEngine.Clip selectedClip() {
+        return timelineEngine.findClip(selectedClipId);
+    }
+
+    private void addTimelineTools() {
+        TimelineEngine.Clip clip = selectedClip();
+
+        timelineInfo = text(
+                clip == null ? "ক্লিপ নির্বাচন করুন"
+                : clip.name + "  |  " + (clip.durationMs / 1000) + " সেকেন্ড",
+                12, white, true);
+        root.addView(timelineInfo);
+
+        long total = Math.max(1, timelineEngine.getDurationMs());
+        SeekBar seek = new SeekBar(this);
+        seek.setMax((int) Math.min(Integer.MAX_VALUE, total));
+        seek.setProgress((int) Math.min(playheadMs, total));
+        root.addView(seek);
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                if (user) {
+                    playheadMs = value;
+                    timelineInfo.setText("Playhead: " + (value / 1000) + " সেকেন্ড");
+                }
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
+
+        LinearLayout first = new LinearLayout(this);
+        first.setGravity(Gravity.CENTER);
+        addTool(first, "Trim বাম", () -> {
+            TimelineEngine.Clip c = selectedClip();
+            if (c != null && timelineEngine.trimStart(
+                    c.id, c.sourceInMs + 1000)) showEditor();
+            else toast("বাম দিক Trim করা যাচ্ছে না");
+        });
+        addTool(first, "Trim ডান", () -> {
+            TimelineEngine.Clip c = selectedClip();
+            if (c != null && timelineEngine.trimEnd(
+                    c.id, c.durationMs - 1000)) showEditor();
+            else toast("ডান দিক Trim করা যাচ্ছে না");
+        });
+        root.addView(first);
+
+        LinearLayout second = new LinearLayout(this);
+        second.setGravity(Gravity.CENTER);
+        addTool(second, "Split", () -> {
+            TimelineEngine.Clip c = selectedClip();
+            if (c == null) {
+                toast("আগে ক্লিপ নির্বাচন করুন");
+                return;
+            }
+            long at = playheadMs;
+            if (at <= c.startMs || at >= c.endMs())
+                at = c.startMs + c.durationMs / 2;
+            TimelineEngine.Clip result = timelineEngine.splitClip(c.id, at);
+            if (result != null) {
+                selectedClipId = result.id;
+                playheadMs = at;
+                showEditor();
+            } else toast("এই অবস্থানে Split করা যাবে না");
+        });
+        addTool(second, "Delete", () -> {
+            TimelineEngine.Clip c = selectedClip();
+            if (c == null) return;
+            timelineEngine.removeClip(c.id);
+            timeline.removeIf(m -> m.uri.toString().equals(c.id));
+            selectedClipId = null;
+            showEditor();
+        });
+        root.addView(second);
+
+        LinearLayout third = new LinearLayout(this);
+        third.setGravity(Gravity.CENTER);
+        addTool(third, "↑ আগে", () -> reorderSelected(-1));
+        addTool(third, "↓ পরে", () -> reorderSelected(1));
+        addTool(third, "Undo", () -> {
+            if (timelineEngine.undo()) {
+                selectedClipId = null;
+                showEditor();
+            } else toast("Undo করার কিছু নেই");
+        });
+        root.addView(third);
+    }
+
+    private void addTool(LinearLayout row, String label, Runnable action) {
+        Button b = button(label, panel, white);
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(0, dp(44), 1);
+        lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+        row.addView(b, lp);
+        b.setOnClickListener(v -> action.run());
+    }
+
+    private void reorderSelected(int direction) {
+        TimelineEngine.Clip c = selectedClip();
+        if (c == null) return;
+        TimelineEngine.Track t = timelineEngine.findTrack(c.id);
+        if (t == null) return;
+        int index = t.clips.indexOf(c);
+        int target = index + direction;
+        if (target < 0 || target >= t.clips.size()) return;
+        String targetId = t.clips.get(target).id;
+        if (timelineEngine.reorderClip(c.id, targetId)) showEditor();
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
     private void moveClip(int from, int to) {
