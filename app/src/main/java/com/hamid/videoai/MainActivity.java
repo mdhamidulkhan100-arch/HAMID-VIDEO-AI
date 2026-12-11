@@ -67,8 +67,7 @@ public class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
-        showGallery();
-        checkPermission();
+        showEditor();
     }
 
     private void checkPermission() {
@@ -86,7 +85,22 @@ public class MainActivity extends Activity {
             addPermission(permissions, Manifest.permission.READ_EXTERNAL_STORAGE);
         }
 
-        if (permissions.isEmpty()) {
+        boolean mediaAccess = false;
+
+        if (Build.VERSION.SDK_INT >= 34) {
+            mediaAccess =
+                    hasPermission(Manifest.permission.READ_MEDIA_IMAGES) ||
+                    hasPermission(Manifest.permission.READ_MEDIA_VIDEO) ||
+                    hasPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED);
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            mediaAccess =
+                    hasPermission(Manifest.permission.READ_MEDIA_IMAGES) ||
+                    hasPermission(Manifest.permission.READ_MEDIA_VIDEO);
+        } else {
+            mediaAccess = hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE);
+        }
+
+        if (mediaAccess) {
             loadGallery();
         } else {
             requestPermissions(permissions.toArray(new String[0]), 100);
@@ -105,7 +119,21 @@ public class MainActivity extends Activity {
             String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == 100) {
-            loadGallery();
+            boolean granted = false;
+            for (int result : results) {
+                if (result == PackageManager.PERMISSION_GRANTED) {
+                    granted = true;
+                    break;
+                }
+            }
+
+            if (granted) {
+                loadGallery();
+            } else {
+                android.widget.Toast.makeText(this,
+                        "Gallery permission denied. Allow access to view media.",
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
         }
     }
 
@@ -159,7 +187,7 @@ public class MainActivity extends Activity {
         root.addView(refresh);
 
         gap(20);
-        renderGrid();
+        checkPermission();
     }
 
     private void addFilter(LinearLayout row, String label, String value) {
