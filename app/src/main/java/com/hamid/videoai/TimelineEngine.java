@@ -212,7 +212,7 @@ public class TimelineEngine {
 
         saveHistory();
         Clip second = new Clip(
-            original.id + "_split_" + positionMs + "_" + history.size(),
+            original.id + "_split_" + positionMs + "_" + System.nanoTime(),
             original.type, original.name, original.uri,
             positionMs, original.durationMs - offset
         );
@@ -241,6 +241,16 @@ public class TimelineEngine {
             }
         }
         return null;
+    }
+
+    public long getTrackDurationMs(String type) {
+        Track track = getTrack(type);
+        if (track == null) return 0;
+        long end = 0;
+        for (Clip clip : track.clips) {
+            end = Math.max(end, clip.endMs());
+        }
+        return end;
     }
 
     public long getDurationMs() {
