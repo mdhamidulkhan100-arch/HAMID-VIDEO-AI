@@ -1,5 +1,7 @@
 package com.hamid.videoai;
 
+import android.media.MediaMetadataRetriever;
+
 import android.Manifest;
 import android.app.Activity;
 import android.content.ContentUris;
@@ -53,6 +55,7 @@ public class MainActivity extends Activity {
     private long playheadMs = 0;
     private TextView timelineInfo;
     private SeekBar timelineSeekBar;
+    private TimelineCanvasView timelineCanvas;
     private final android.os.Handler playbackHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable playbackTicker;
 
@@ -393,6 +396,24 @@ public class MainActivity extends Activity {
         return tile;
     }
 
+    private long getVideoDurationMs(Uri uri) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(this, uri);
+            String value = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_DURATION);
+            long duration = value == null ? 0 : Long.parseLong(value);
+            return duration > 0 ? duration : -1L;
+        } catch (Exception e) {
+            return -1L;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private void addSelected() {
         int added = 0;
 
@@ -414,11 +435,16 @@ public class MainActivity extends Activity {
 
             String type = item.video
                     ? TimelineEngine.VIDEO : TimelineEngine.PHOTO;
-            long duration = item.video ? 10000L : 5000L;
+            long mediaDuration = item.video
+                    ? getVideoDurationMs(item.uri) : Long.MAX_VALUE;
+            long duration = item.video
+                    ? (mediaDuration > 0 ? mediaDuration : 10000L)
+                    : 5000L;
 
             TimelineEngine.Clip clip = new TimelineEngine.Clip(
                     item.uri.toString(), type, item.name,
-                    item.uri, timelineEngine.getTrackDurationMs(type), duration);
+                    item.uri, timelineEngine.getTrackDurationMs(type), duration,
+                    mediaDuration > 0 ? mediaDuration : Long.MAX_VALUE);
 
             if (timelineEngine.addClip(type, clip)) {
                 selectedClipId = clip.id;
@@ -550,9 +576,60 @@ public class MainActivity extends Activity {
                 13, white, true));
         gap(6);
 
-        for (TimelineEngine.Track track : timelineEngine.tracks) {
-            showTimelineTrack(track);
-        }
+        timelineCanvas = new TimelineCanvasView(this, timelineEngine);
+        timelineCanvas.setSelectedClip(selectedClipId);
+        timelineCanvas.setPlayheadMs(playheadMs);
+        timelineCanvas.setListener(new TimelineCanvasView.Listener() {
+            @Override
+            public void onClipSelected(TimelineEngine.Clip clip) {
+                selectedClipId = clip.id;
+                timelineCanvas.setSelectedClip(clip.id);
+                if (timelineInfo != null) {
+                    timelineInfo.setText(clip.name + "  |  "
+                            + (clip.durationMs / 1000) + " সেকেন্ড");
+                }
+            }
+
+            @Override
+            public void onPlayheadChanged(long positionMs) {
+                playheadMs = positionMs;
+                if (timelineSeekBar != null) {
+                    timelineSeekBar.setProgress((int) Math.min(
+                            positionMs, timelineSeekBar.getMax()));
+                }
+                if (timelineInfo != null) {
+                    timelineInfo.setText("Playhead: "
+                            + (positionMs / 1000) + " সেকেন্ড");
+                }
+                TimelineEngine.Clip active = selectedClip();
+                if (player != null && active != null
+                        && TimelineEngine.VIDEO.equals(active.type)
+                        && positionMs >= active.startMs
+                        && positionMs <= active.endMs()) {
+                    player.seekTo(Math.max(0L,
+                            positionMs - active.startMs));
+                }
+            }
+
+            @Override
+            public void onTimelineChanged() {
+                timelineCanvas.setSelectedClip(selectedClipId);
+                if (timelineSeekBar != null) {
+                    long total = Math.max(1, timelineEngine.getDurationMs());
+                    timelineSeekBar.setMax((int) Math.min(
+                            Integer.MAX_VALUE, total));
+                }
+                if (timelineInfo != null) {
+                    TimelineEngine.Clip clip = selectedClip();
+                    timelineInfo.setText(clip == null
+                            ? "ক্লিপ নির্বাচন করুন"
+                            : clip.name + "  |  "
+                                    + (clip.durationMs / 1000) + " সেকেন্ড");
+                }
+            }
+        });
+        root.addView(timelineCanvas,
+                new LinearLayout.LayoutParams(-1, dp(270)));
 
         gap(8);
         addTimelineTools();
@@ -611,6 +688,7 @@ public class MainActivity extends Activity {
             public void onProgressChanged(SeekBar bar, int value, boolean user) {
                 if (user) {
                     playheadMs = value;
+                    if (timelineCanvas != null) timelineCanvas.setPlayheadMs(value);
                     timelineInfo.setText("Playhead: " + (value / 1000) + " সেকেন্ড");
                     TimelineEngine.Clip active = selectedClip();
                     if (player != null && active != null
@@ -776,6 +854,7 @@ public class MainActivity extends Activity {
             @Override public void run() {
                 if (player == null || !player.isPlaying()) return;
                 playheadMs = clip.startMs + player.getCurrentPosition();
+                if (timelineCanvas != null) timelineCanvas.setPlayheadMs(playheadMs);
                 if (timelineSeekBar != null) {
                     timelineSeekBar.setProgress((int) Math.min(
                             playheadMs, timelineSeekBar.getMax()));

@@ -20,9 +20,17 @@ public class TimelineEngine {
         public String id, type, name;
         public Uri uri;
         public long startMs, durationMs, sourceInMs;
+        public long mediaDurationMs = Long.MAX_VALUE;
 
         public Clip(String id, String type, String name,
                     Uri uri, long startMs, long durationMs) {
+            this(id, type, name, uri, startMs, durationMs,
+                    Long.MAX_VALUE);
+        }
+
+        public Clip(String id, String type, String name,
+                    Uri uri, long startMs, long durationMs,
+                    long mediaDurationMs) {
             this.id = id;
             this.type = type;
             this.name = name;
@@ -30,6 +38,7 @@ public class TimelineEngine {
             this.startMs = Math.max(0, startMs);
             this.durationMs = Math.max(1, durationMs);
             this.sourceInMs = 0;
+            this.mediaDurationMs = Math.max(1, mediaDurationMs);
         }
 
         public long endMs() {
@@ -39,7 +48,7 @@ public class TimelineEngine {
         }
 
         Clip copy() {
-            Clip c = new Clip(id, type, name, uri, startMs, durationMs);
+            Clip c = new Clip(id, type, name, uri, startMs, durationMs, mediaDurationMs);
             c.sourceInMs = sourceInMs;
             return c;
         }
@@ -108,7 +117,10 @@ public class TimelineEngine {
         if (c == null || c.id == null || c.id.trim().isEmpty()
                 || c.type == null || !type.equals(c.type)
                 || c.durationMs < 1 || c.startMs < 0
-                || c.sourceInMs < 0) return false;
+                || c.sourceInMs < 0 || c.mediaDurationMs < 1
+                || c.sourceInMs > c.mediaDurationMs
+                || c.durationMs > c.mediaDurationMs - c.sourceInMs)
+            return false;
 
         return c.startMs <= Long.MAX_VALUE - c.durationMs;
     }
@@ -206,6 +218,11 @@ public class TimelineEngine {
                 || c.sourceInMs > Long.MAX_VALUE - removed)
             return false;
 
+        long newSourceIn = c.sourceInMs + removed;
+        if (newSourceIn > c.mediaDurationMs
+                || newDurationMs > c.mediaDurationMs - newSourceIn)
+            return false;
+
         saveHistory();
         c.sourceInMs += removed;
         c.startMs = start;
@@ -218,7 +235,8 @@ public class TimelineEngine {
         Clip c = findClip(id);
         Track t = findTrack(id);
         if (c == null || t == null || t.locked
-                || newSourceInMs <= c.sourceInMs) return false;
+                || newSourceInMs <= c.sourceInMs
+                || newSourceInMs >= c.mediaDurationMs) return false;
 
         long amount = newSourceInMs - c.sourceInMs;
         if (amount <= 0 || amount >= c.durationMs
@@ -227,6 +245,9 @@ public class TimelineEngine {
 
         long newStart = c.startMs + amount;
         long newDuration = c.durationMs - amount;
+
+        if (newDuration > c.mediaDurationMs - newSourceInMs)
+            return false;
 
         saveHistory();
         c.sourceInMs = newSourceInMs;
@@ -242,11 +263,39 @@ public class TimelineEngine {
 
         if (c == null || t == null || t.locked
                 || newDurationMs < 1 || newDurationMs >= c.durationMs
-                || c.startMs > Long.MAX_VALUE - newDurationMs)
+                || c.startMs > Long.MAX_VALUE - newDurationMs
+                || c.sourceInMs > c.mediaDurationMs
+                || newDurationMs > c.mediaDurationMs - c.sourceInMs)
             return false;
 
         saveHistory();
         c.durationMs = newDurationMs;
+        return true;
+    }
+
+    // Commit one completed drag/trim operation as a single undoable edit.
+    public boolean updateClipGeometry(String id, long newStartMs,
+                                      long newDurationMs, long newSourceInMs) {
+        Clip c = findClip(id);
+        Track t = findTrack(id);
+
+        if (c == null || t == null || t.locked
+                || newStartMs < 0 || newDurationMs < 1
+                || newSourceInMs < 0
+                || newSourceInMs > c.mediaDurationMs
+                || newDurationMs > c.mediaDurationMs - newSourceInMs
+                || newStartMs > Long.MAX_VALUE - newDurationMs
+                || c.startMs == newStartMs
+                   && c.durationMs == newDurationMs
+                   && c.sourceInMs == newSourceInMs) {
+            return false;
+        }
+
+        saveHistory();
+        c.startMs = newStartMs;
+        c.durationMs = newDurationMs;
+        c.sourceInMs = newSourceInMs;
+        sortTrack(t);
         return true;
     }
 
@@ -273,7 +322,8 @@ public class TimelineEngine {
 
         Clip second = new Clip(
             newId, original.type, original.name, original.uri,
-            positionMs, original.durationMs - offset
+            positionMs, original.durationMs - offset,
+            original.mediaDurationMs
         );
         second.sourceInMs = original.sourceInMs + offset;
 
