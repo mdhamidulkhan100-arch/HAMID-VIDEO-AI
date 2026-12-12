@@ -6,6 +6,7 @@ import android.content.ContentUris;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -47,6 +48,7 @@ public class MainActivity extends Activity {
     private String filter = "all";
     private ExoPlayer player;
     private PlayerView playerView;
+    private ImageView previewImage;
     private String selectedClipId = null;
     private long playheadMs = 0;
     private TextView timelineInfo;
@@ -522,11 +524,24 @@ public class MainActivity extends Activity {
         root.addView(text("PREVIEW", 13, muted, true));
         gap(6);
 
+        FrameLayout previewFrame = new FrameLayout(this);
+        previewFrame.setBackgroundColor(Color.BLACK);
+
         playerView = new PlayerView(this);
         if (player != null) playerView.setPlayer(player);
         playerView.setUseController(true);
         playerView.setBackgroundColor(Color.BLACK);
-        root.addView(playerView,
+        previewFrame.addView(playerView,
+                new FrameLayout.LayoutParams(-1, -1));
+
+        previewImage = new ImageView(this);
+        previewImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        previewImage.setBackgroundColor(Color.BLACK);
+        previewImage.setVisibility(View.GONE);
+        previewFrame.addView(previewImage,
+                new FrameLayout.LayoutParams(-1, -1));
+
+        root.addView(previewFrame,
                 new LinearLayout.LayoutParams(-1, dp(190)));
 
         gap(12);
@@ -713,11 +728,18 @@ public class MainActivity extends Activity {
             return;
         }
 
-        if (!TimelineEngine.VIDEO.equals(clip.type)) {
-            Toast.makeText(this, "এই মুহূর্তে শুধু ভিডিও Preview চালু",
-                    Toast.LENGTH_SHORT).show();
+        if (TimelineEngine.PHOTO.equals(clip.type)) {
+            showPhotoPreview(clip);
             return;
         }
+
+        if (!TimelineEngine.VIDEO.equals(clip.type)) {
+            toast("এই ক্লিপের Preview এখনো চালু হয়নি");
+            return;
+        }
+
+        if (previewImage != null) previewImage.setVisibility(View.GONE);
+        if (playerView != null) playerView.setVisibility(View.VISIBLE);
 
         if (player != null) {
             if (playerView != null) playerView.setPlayer(null);
@@ -767,6 +789,66 @@ public class MainActivity extends Activity {
         playbackHandler.post(playbackTicker);
     }
 
+    private void showPhotoPreview(TimelineEngine.Clip clip) {
+        if (previewImage == null || playerView == null) {
+            toast("Photo Preview প্রস্তুত নয়");
+            return;
+        }
+
+        if (playbackTicker != null) {
+            playbackHandler.removeCallbacks(playbackTicker);
+        }
+
+        if (player != null) {
+            playerView.setPlayer(null);
+            player.release();
+            player = null;
+        }
+
+        try {
+            Bitmap bitmap;
+            if (Build.VERSION.SDK_INT >= 29) {
+                bitmap = getContentResolver().loadThumbnail(
+                        clip.uri, new Size(dp(720), dp(480)), null);
+            } else {
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                try (java.io.InputStream stream =
+                        getContentResolver().openInputStream(clip.uri)) {
+                    if (stream == null) throw new java.io.IOException("Image unavailable");
+                    BitmapFactory.decodeStream(stream, null, bounds);
+                }
+
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inSampleSize = 1;
+                while (bounds.outWidth / options.inSampleSize > 1440
+                        || bounds.outHeight / options.inSampleSize > 1440) {
+                    options.inSampleSize *= 2;
+                }
+
+                try (java.io.InputStream stream =
+                        getContentResolver().openInputStream(clip.uri)) {
+                    if (stream == null) throw new java.io.IOException("Image unavailable");
+                    bitmap = BitmapFactory.decodeStream(stream, null, options);
+                }
+            }
+
+            if (bitmap == null) {
+                toast("ছবিটি Preview করা যায়নি");
+                return;
+            }
+
+            previewImage.setImageBitmap(bitmap);
+            playerView.setVisibility(View.GONE);
+            previewImage.setVisibility(View.VISIBLE);
+            if (timelineInfo != null) {
+                timelineInfo.setText(clip.name + "  |  Photo Preview");
+            }
+        } catch (Exception e) {
+            toast("ছবি লোড হয়নি: " + e.getMessage());
+        }
+    }
+
     private void playMedia(MediaFile item) {
         if (!item.video) {
             Toast.makeText(this, "ছবির Preview পরবর্তী ধাপে আসবে",
@@ -799,6 +881,7 @@ public class MainActivity extends Activity {
             playerView.setPlayer(null);
             playerView = null;
         }
+        previewImage = null;
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
