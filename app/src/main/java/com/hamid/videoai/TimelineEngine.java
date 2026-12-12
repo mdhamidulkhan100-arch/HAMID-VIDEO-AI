@@ -13,8 +13,8 @@ public class TimelineEngine {
     public static final String AUDIO = "AUDIO";
     public static final String TEXT = "TEXT";
 
-    private final Deque<ArrayList<Track>> history = new ArrayDeque<>();
     private static final int MAX_HISTORY = 40;
+    private final Deque<ArrayList<Track>> history = new ArrayDeque<>();
 
     public static class Clip {
         public String id, type, name;
@@ -33,6 +33,8 @@ public class TimelineEngine {
         }
 
         public long endMs() {
+            if (durationMs > 0 && startMs > Long.MAX_VALUE - durationMs)
+                return Long.MAX_VALUE;
             return startMs + durationMs;
         }
 
@@ -95,17 +97,33 @@ public class TimelineEngine {
     }
 
     public Track getTrack(String type) {
+        if (type == null) return null;
         for (Track t : tracks) {
-            if (t.type.equals(type)) return t;
+            if (type.equals(t.type)) return t;
         }
         return null;
     }
 
+    private boolean validClip(Clip c, String type) {
+        if (c == null || c.id == null || c.id.trim().isEmpty()
+                || c.type == null || !type.equals(c.type)
+                || c.durationMs < 1 || c.startMs < 0
+                || c.sourceInMs < 0) return false;
+
+        return c.startMs <= Long.MAX_VALUE - c.durationMs;
+    }
+
+    private boolean idExists(String id) {
+        return findClip(id) != null;
+    }
+
     public boolean addClip(String type, Clip clip) {
         Track t = getTrack(type);
-        if (t == null || t.locked || clip == null) return false;
+        if (t == null || t.locked || !validClip(clip, type)
+                || idExists(clip.id)) return false;
+
         saveHistory();
-        t.clips.add(clip);
+        t.clips.add(clip.copy());
         sortTrack(t);
         return true;
     }
@@ -115,6 +133,7 @@ public class TimelineEngine {
         if (t == null || t.locked) return false;
         Clip c = findClip(id);
         if (c == null) return false;
+
         saveHistory();
         t.clips.remove(c);
         return true;
@@ -124,27 +143,40 @@ public class TimelineEngine {
         Clip c = findClip(id);
         Track t = findTrack(id);
         if (c == null || t == null || t.locked) return false;
+
         long target = Math.max(0, newStartMs);
-        if (c.startMs == target) return false;
+        if (target > Long.MAX_VALUE - c.durationMs
+                || c.startMs == target) return false;
+
         saveHistory();
         c.startMs = target;
         sortTrack(t);
         return true;
     }
 
+    // Reorder changes clip sequence and packs clips consecutively from zero.
     public boolean reorderClip(String id, String targetId) {
         Clip moving = findClip(id);
         Clip target = findClip(targetId);
         Track t = findTrack(id);
+
         if (moving == null || target == null || t == null
                 || findTrack(targetId) != t || t.locked
                 || moving == target) return false;
 
+        long total = 0;
+        for (Clip c : t.clips) {
+            if (c.durationMs < 1 || total > Long.MAX_VALUE - c.durationMs)
+                return false;
+            total += c.durationMs;
+        }
+
         saveHistory();
+
         int from = t.clips.indexOf(moving);
         int to = t.clips.indexOf(target);
         t.clips.remove(from);
-        if (from < to) to--;
+        to = t.clips.indexOf(target);
         t.clips.add(to, moving);
 
         long position = 0;
@@ -163,8 +195,16 @@ public class TimelineEngine {
             return false;
 
         long start = Math.max(0, newStartMs);
+        if (start < c.startMs) return false;
+
         long removed = start - c.startMs;
-        if (removed < 0 || removed >= c.durationMs) return false;
+        if (removed >= c.durationMs) return false;
+
+        long available = c.durationMs - removed;
+        if (newDurationMs > available
+                || start > Long.MAX_VALUE - newDurationMs
+                || c.sourceInMs > Long.MAX_VALUE - removed)
+            return false;
 
         saveHistory();
         c.sourceInMs += removed;
@@ -177,15 +217,21 @@ public class TimelineEngine {
     public boolean trimStart(String id, long newSourceInMs) {
         Clip c = findClip(id);
         Track t = findTrack(id);
-        if (c == null || t == null || t.locked) return false;
+        if (c == null || t == null || t.locked
+                || newSourceInMs <= c.sourceInMs) return false;
 
         long amount = newSourceInMs - c.sourceInMs;
-        if (amount <= 0 || amount >= c.durationMs) return false;
+        if (amount <= 0 || amount >= c.durationMs
+                || c.startMs > Long.MAX_VALUE - amount)
+            return false;
+
+        long newStart = c.startMs + amount;
+        long newDuration = c.durationMs - amount;
 
         saveHistory();
         c.sourceInMs = newSourceInMs;
-        c.startMs += amount;
-        c.durationMs -= amount;
+        c.startMs = newStart;
+        c.durationMs = newDuration;
         sortTrack(t);
         return true;
     }
@@ -193,8 +239,10 @@ public class TimelineEngine {
     public boolean trimEnd(String id, long newDurationMs) {
         Clip c = findClip(id);
         Track t = findTrack(id);
+
         if (c == null || t == null || t.locked
-                || newDurationMs < 1 || newDurationMs >= c.durationMs)
+                || newDurationMs < 1 || newDurationMs >= c.durationMs
+                || c.startMs > Long.MAX_VALUE - newDurationMs)
             return false;
 
         saveHistory();
@@ -207,16 +255,28 @@ public class TimelineEngine {
         Track t = findTrack(id);
         if (original == null || t == null || t.locked) return null;
 
+        if (positionMs <= original.startMs) return null;
+
         long offset = positionMs - original.startMs;
-        if (offset <= 0 || offset >= original.durationMs) return null;
+        if (offset <= 0 || offset >= original.durationMs
+                || original.sourceInMs > Long.MAX_VALUE - offset)
+            return null;
+
+        String newId = original.id + "_split_" + positionMs;
+        String base = newId;
+        int suffix = 1;
+        while (idExists(newId)) {
+            newId = base + "_" + suffix++;
+        }
 
         saveHistory();
+
         Clip second = new Clip(
-            original.id + "_split_" + positionMs + "_" + System.nanoTime(),
-            original.type, original.name, original.uri,
+            newId, original.type, original.name, original.uri,
             positionMs, original.durationMs - offset
         );
         second.sourceInMs = original.sourceInMs + offset;
+
         original.durationMs = offset;
         t.clips.add(second);
         sortTrack(t);
@@ -246,17 +306,18 @@ public class TimelineEngine {
     public long getTrackDurationMs(String type) {
         Track track = getTrack(type);
         if (track == null) return 0;
+
         long end = 0;
-        for (Clip clip : track.clips) {
+        for (Clip clip : track.clips)
             end = Math.max(end, clip.endMs());
-        }
         return end;
     }
 
     public long getDurationMs() {
         long end = 0;
         for (Track t : tracks) {
-            for (Clip c : t.clips) end = Math.max(end, c.endMs());
+            for (Clip c : t.clips)
+                end = Math.max(end, c.endMs());
         }
         return end;
     }

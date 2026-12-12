@@ -39,7 +39,6 @@ public class MainActivity extends Activity {
     private final int muted = Color.rgb(165, 177, 199);
 
     private final ArrayList<MediaFile> media = new ArrayList<>();
-    private final ArrayList<MediaFile> timeline = new ArrayList<>();
     private final TimelineEngine timelineEngine = new TimelineEngine();
     private final HashSet<String> selected = new HashSet<>();
 
@@ -48,7 +47,6 @@ public class MainActivity extends Activity {
     private String filter = "all";
     private ExoPlayer player;
     private PlayerView playerView;
-    private int selectedClipIndex = 0;
     private String selectedClipId = null;
     private long playheadMs = 0;
     private TextView timelineInfo;
@@ -397,30 +395,32 @@ public class MainActivity extends Activity {
             if (!selected.contains(item.uri.toString())) continue;
 
             boolean exists = false;
-            for (MediaFile old : timeline) {
-                if (old.uri.equals(item.uri)) {
-                    exists = true;
-                    break;
+            for (TimelineEngine.Track track : timelineEngine.tracks) {
+                for (TimelineEngine.Clip old : track.clips) {
+                    if (old.uri != null && old.uri.equals(item.uri)) {
+                        exists = true;
+                        break;
+                    }
                 }
+                if (exists) break;
             }
 
-            if (!exists) {
-                String type = item.video
-                        ? TimelineEngine.VIDEO : TimelineEngine.PHOTO;
-                long duration = item.video ? 10000 : 5000;
+            if (exists) continue;
 
-                TimelineEngine.Clip clip = new TimelineEngine.Clip(
-                        item.uri.toString(), type, item.name,
-                        item.uri, timelineEngine.getTrackDurationMs(type), duration);
+            String type = item.video
+                    ? TimelineEngine.VIDEO : TimelineEngine.PHOTO;
+            long duration = item.video ? 10000L : 5000L;
 
-                if (timelineEngine.addClip(type, clip)) {
-                    selectedClipId = clip.id;
-                    added++;
-                }
+            TimelineEngine.Clip clip = new TimelineEngine.Clip(
+                    item.uri.toString(), type, item.name,
+                    item.uri, timelineEngine.getTrackDurationMs(type), duration);
+
+            if (timelineEngine.addClip(type, clip)) {
+                selectedClipId = clip.id;
+                added++;
             }
         }
 
-        syncLegacyTimeline();
         selected.clear();
 
         if (added == 0) {
@@ -433,32 +433,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void syncTimelineEngine() {
-        for (TimelineEngine.Track track : timelineEngine.tracks) {
-            track.clips.clear();
-        }
 
-        long videoPosition = 0;
-        long photoPosition = 0;
-
-        for (int i = 0; i < timeline.size(); i++) {
-            MediaFile item = timeline.get(i);
-            String type = item.video
-                    ? TimelineEngine.VIDEO : TimelineEngine.PHOTO;
-
-            long duration = item.video ? 10000 : 5000;
-            long start = item.video ? videoPosition : photoPosition;
-
-            TimelineEngine.Clip clip = new TimelineEngine.Clip(
-                    item.uri.toString(), type, item.name,
-                    item.uri, start, duration);
-
-            timelineEngine.addClip(type, clip);
-
-            if (item.video) videoPosition += duration;
-            else photoPosition += duration;
-        }
-    }
 
     private void showTimelineTrack(TimelineEngine.Track dataTrack) {
         LinearLayout row = new LinearLayout(this);
@@ -581,31 +556,18 @@ public class MainActivity extends Activity {
 
         gap(8);
         root.addView(text(
-                "ক্লিপ: " + timeline.size()
-                + "   |   নির্বাচিত: "
-                + (timeline.isEmpty() ? "নেই" : (selectedClipIndex + 1)),
+                "ক্লিপ: " + countTimelineClips() + "   |   নির্বাচিত: " + (selectedClip() == null ? "নেই" : selectedClip().name),
                 12, muted, false));
     }
 
-    private void syncLegacyTimeline() {
-        timeline.clear();
 
+
+    private int countTimelineClips() {
+        int count = 0;
         for (TimelineEngine.Track track : timelineEngine.tracks) {
-            if (!track.type.equals(TimelineEngine.VIDEO)
-                    && !track.type.equals(TimelineEngine.PHOTO)) continue;
-
-            for (TimelineEngine.Clip clip : track.clips) {
-                for (MediaFile file : media) {
-                    if (file.uri.equals(clip.uri)) {
-                        timeline.add(file);
-                        break;
-                    }
-                }
-            }
+            count += track.clips.size();
         }
-
-        selectedClipIndex = timeline.isEmpty() ? 0
-                : Math.min(selectedClipIndex, timeline.size() - 1);
+        return count;
     }
 
     private TimelineEngine.Clip selectedClip() {
@@ -643,7 +605,7 @@ public class MainActivity extends Activity {
             TimelineEngine.Clip c = selectedClip();
             if (c != null && timelineEngine.trimStart(
                     c.id, c.sourceInMs + 1000)) {
-                syncLegacyTimeline();
+
                 showEditor();
             } else toast("বাম দিক Trim করা যাচ্ছে না");
         });
@@ -651,7 +613,7 @@ public class MainActivity extends Activity {
             TimelineEngine.Clip c = selectedClip();
             if (c != null && timelineEngine.trimEnd(
                     c.id, c.durationMs - 1000)) {
-                syncLegacyTimeline();
+
                 showEditor();
             } else toast("ডান দিক Trim করা যাচ্ছে না");
         });
@@ -670,7 +632,7 @@ public class MainActivity extends Activity {
                 at = c.startMs + c.durationMs / 2;
             TimelineEngine.Clip result = timelineEngine.splitClip(c.id, at);
             if (result != null) {
-                syncLegacyTimeline();
+
                 selectedClipId = result.id;
                 playheadMs = at;
                 showEditor();
@@ -679,8 +641,9 @@ public class MainActivity extends Activity {
         addTool(second, "Delete", () -> {
             TimelineEngine.Clip c = selectedClip();
             if (c == null) return;
-            if (timelineEngine.removeClip(c.id)) {
-                syncLegacyTimeline();
+            if (!timelineEngine.removeClip(c.id)) {
+                toast("ক্লিপ Delete করা যায়নি");
+                return;
             }
             selectedClipId = null;
             showEditor();
@@ -693,7 +656,7 @@ public class MainActivity extends Activity {
         addTool(third, "↓ পরে", () -> reorderSelected(1));
         addTool(third, "Undo", () -> {
             if (timelineEngine.undo()) {
-                syncLegacyTimeline();
+
                 selectedClipId = null;
                 showEditor();
             } else toast("Undo করার কিছু নেই");
@@ -720,7 +683,7 @@ public class MainActivity extends Activity {
         if (target < 0 || target >= t.clips.size()) return;
         String targetId = t.clips.get(target).id;
         if (timelineEngine.reorderClip(c.id, targetId)) {
-            syncLegacyTimeline();
+
             showEditor();
         }
     }
@@ -729,17 +692,7 @@ public class MainActivity extends Activity {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
-    private void moveClip(int from, int to) {
-        if (from < 0 || from >= timeline.size()
-                || to < 0 || to >= timeline.size()) {
-            return;
-        }
 
-        MediaFile item = timeline.remove(from);
-        timeline.add(to, item);
-        selectedClipIndex = to;
-        showEditor();
-    }
 
     private void playClip(TimelineEngine.Clip clip) {
         if (clip == null) {
