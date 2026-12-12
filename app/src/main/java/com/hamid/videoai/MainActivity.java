@@ -50,6 +50,9 @@ public class MainActivity extends Activity {
     private String selectedClipId = null;
     private long playheadMs = 0;
     private TextView timelineInfo;
+    private SeekBar timelineSeekBar;
+    private final android.os.Handler playbackHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable playbackTicker;
 
     private static class MediaFile {
         Uri uri;
@@ -585,6 +588,7 @@ public class MainActivity extends Activity {
 
         long total = Math.max(1, timelineEngine.getDurationMs());
         SeekBar seek = new SeekBar(this);
+        timelineSeekBar = seek;
         seek.setMax((int) Math.min(Integer.MAX_VALUE, total));
         seek.setProgress((int) Math.min(playheadMs, total));
         root.addView(seek);
@@ -593,6 +597,12 @@ public class MainActivity extends Activity {
                 if (user) {
                     playheadMs = value;
                     timelineInfo.setText("Playhead: " + (value / 1000) + " সেকেন্ড");
+                    TimelineEngine.Clip active = selectedClip();
+                    if (player != null && active != null
+                            && TimelineEngine.VIDEO.equals(active.type)
+                            && value >= active.startMs && value <= active.endMs()) {
+                        player.seekTo(Math.max(0L, value - active.startMs));
+                    }
                 }
             }
             public void onStartTrackingTouch(SeekBar bar) {}
@@ -628,8 +638,10 @@ public class MainActivity extends Activity {
                 return;
             }
             long at = playheadMs;
-            if (at <= c.startMs || at >= c.endMs())
-                at = c.startMs + c.durationMs / 2;
+            if (at <= c.startMs || at >= c.endMs()) {
+                toast("Split করতে ক্লিপের ভেতরে Playhead সরান");
+                return;
+            }
             TimelineEngine.Clip result = timelineEngine.splitClip(c.id, at);
             if (result != null) {
 
@@ -736,6 +748,23 @@ public class MainActivity extends Activity {
         player.setMediaItem(mediaItem);
         player.prepare();
         player.play();
+
+        playbackHandler.removeCallbacks(playbackTicker);
+        playbackTicker = new Runnable() {
+            @Override public void run() {
+                if (player == null || !player.isPlaying()) return;
+                playheadMs = clip.startMs + player.getCurrentPosition();
+                if (timelineSeekBar != null) {
+                    timelineSeekBar.setProgress((int) Math.min(
+                            playheadMs, timelineSeekBar.getMax()));
+                }
+                if (timelineInfo != null) {
+                    timelineInfo.setText("Playhead: " + (playheadMs / 1000) + " সেকেন্ড");
+                }
+                playbackHandler.postDelayed(this, 100);
+            }
+        };
+        playbackHandler.post(playbackTicker);
     }
 
     private void playMedia(MediaFile item) {
