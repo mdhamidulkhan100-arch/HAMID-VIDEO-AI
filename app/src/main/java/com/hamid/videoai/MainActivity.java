@@ -1076,14 +1076,23 @@ public class MainActivity extends Activity {
         third.setGravity(Gravity.CENTER);
         addTool(third, "↑ আগে", () -> reorderSelected(-1));
         addTool(third, "↓ পরে", () -> reorderSelected(1));
-        addTool(third, "Undo", () -> {
-            if (timelineEngine.undo()) {
+        root.addView(third);
 
+        LinearLayout fourth = new LinearLayout(this);
+        fourth.setGravity(Gravity.CENTER);
+        addTool(fourth, "↶ Undo", () -> {
+            if (timelineEngine.undo()) {
                 selectedClipId = null;
                 showEditor();
             } else toast("Undo করার কিছু নেই");
         });
-        root.addView(third);
+        addTool(fourth, "↷ Redo", () -> {
+            if (timelineEngine.redo()) {
+                selectedClipId = null;
+                showEditor();
+            } else toast("Redo করার কিছু নেই");
+        });
+        root.addView(fourth);
     }
 
     private void addTool(LinearLayout row, String label, Runnable action) {
