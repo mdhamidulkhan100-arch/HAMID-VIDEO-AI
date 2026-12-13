@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
 
     private Future<?> galleryTask;
     private int galleryRequestId = 0;
-    private int shownMediaCount = 60;
+    private int shownMediaCount = 18;
     private static final int GALLERY_PAGE_SIZE = 60;
 
     private int imageOffset = 0, videoOffset = 0;
@@ -257,7 +257,7 @@ public class MainActivity extends Activity {
         }
 
         media.clear();
-        shownMediaCount = GALLERY_PAGE_SIZE;
+        shownMediaCount = 18;
         imageOffset = 0;
         videoOffset = 0;
         imageHasMore = false;
@@ -566,7 +566,7 @@ public class MainActivity extends Activity {
             more.setOnClickListener(v -> {
                 if (displayCount < visible.size()) {
                     shownMediaCount = Math.min(
-                            visible.size(), shownMediaCount + GALLERY_PAGE_SIZE);
+                            visible.size(), shownMediaCount + 18);
                     renderGrid();
                 } else {
                     loadMoreGallery();

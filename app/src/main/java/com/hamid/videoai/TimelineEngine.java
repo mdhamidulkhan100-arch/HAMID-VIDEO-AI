@@ -493,9 +493,4 @@ public class TimelineEngine {
         return end;
     }
 
-    public void sortTrack(Track t) {
-        if (t != null) {
-            t.clips.sort(Comparator.comparingLong(c -> c.startMs));
-        }
-    }
 }
