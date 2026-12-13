@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.util.Size;
+import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
@@ -31,6 +32,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 @UnstableApi
 public class MainActivity extends Activity {
@@ -44,6 +51,36 @@ public class MainActivity extends Activity {
     private final ArrayList<MediaFile> media = new ArrayList<>();
     private final TimelineEngine timelineEngine = new TimelineEngine();
     private final HashSet<String> selected = new HashSet<>();
+
+    private final ExecutorService galleryExecutor =
+            Executors.newSingleThreadExecutor();
+    private final ExecutorService mediaInfoExecutor =
+            Executors.newSingleThreadExecutor();
+    private boolean isAddingSelected = false;
+
+    private final ThreadPoolExecutor thumbnailExecutor =
+            new ThreadPoolExecutor(2, 2, 30L, TimeUnit.SECONDS,
+                    new ArrayBlockingQueue<Runnable>(48),
+                    new ThreadPoolExecutor.DiscardOldestPolicy());
+
+    private final LruCache<String, Bitmap> thumbnailCache =
+            new LruCache<String, Bitmap>(
+                    (int) Math.max(1024L * 1024L,
+                            Runtime.getRuntime().maxMemory() / 10L)) {
+                @Override
+                protected int sizeOf(String key, Bitmap value) {
+                    return value == null ? 0 : value.getByteCount();
+                }
+            };
+
+    private Future<?> galleryTask;
+    private int galleryRequestId = 0;
+    private int shownMediaCount = 60;
+    private static final int GALLERY_PAGE_SIZE = 60;
+
+    private int imageOffset = 0, videoOffset = 0;
+    private boolean imageHasMore = false, videoHasMore = false;
+    private boolean isLoadingMore = false;
 
     private LinearLayout root, grid;
     private TextView countText;
@@ -192,7 +229,7 @@ public class MainActivity extends Activity {
         gap(8);
 
         Button refresh = button("Gallery Refresh", panel, white);
-        refresh.setOnClickListener(v -> loadGallery());
+        refresh.setOnClickListener(v -> checkPermission());
         root.addView(refresh);
 
         gap(20);
@@ -212,40 +249,182 @@ public class MainActivity extends Activity {
     }
 
     private void loadGallery() {
-        media.clear();
+        final int requestId = ++galleryRequestId;
 
-        boolean imageAllowed = hasPermission(Manifest.permission.READ_MEDIA_IMAGES);
-        boolean videoAllowed = hasPermission(Manifest.permission.READ_MEDIA_VIDEO);
+        if (galleryTask != null) {
+            galleryTask.cancel(true);
+            galleryTask = null;
+        }
+
+        media.clear();
+        shownMediaCount = GALLERY_PAGE_SIZE;
+        imageOffset = 0;
+        videoOffset = 0;
+        imageHasMore = false;
+        videoHasMore = false;
+        isLoadingMore = false;
+        renderGrid();
+
+        boolean imageAllowed =
+                hasPermission(Manifest.permission.READ_MEDIA_IMAGES);
+        boolean videoAllowed =
+                hasPermission(Manifest.permission.READ_MEDIA_VIDEO);
         boolean selectedAllowed = Build.VERSION.SDK_INT >= 34 &&
-                hasPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED);
+                hasPermission(
+                        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED);
         boolean oldAllowed = Build.VERSION.SDK_INT < 33 &&
                 hasPermission(Manifest.permission.READ_EXTERNAL_STORAGE);
 
-        if (oldAllowed || imageAllowed || videoAllowed || selectedAllowed) {
-            if (oldAllowed || imageAllowed || selectedAllowed) {
-                readMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false);
+        final boolean readImages =
+                oldAllowed || imageAllowed || selectedAllowed;
+        final boolean readVideos =
+                oldAllowed || videoAllowed || selectedAllowed;
+
+        if (!readImages && !readVideos) {
+            if (countText != null) {
+                countText.setText("Gallery Permission অনুমোদন করো।");
             }
-            if (oldAllowed || videoAllowed || selectedAllowed) {
-                readMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true);
-            }
-        } else {
-            renderGrid();
             return;
         }
 
-        Collections.sort(media, (a, b) ->
-                Long.compare(b.date, a.date));
+        isLoadingMore = true;
+        if (countText != null) countText.setText("গ্যালারি লোড হচ্ছে...");
 
+        galleryTask = galleryExecutor.submit(() -> {
+            ArrayList<MediaFile> found = new ArrayList<>();
+            int[] counts = {-1, -1};
+
+            if (readImages && !Thread.currentThread().isInterrupted()) {
+                counts[0] = readMediaPage(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        false, 0, found);
+            } else {
+                counts[0] = 0;
+            }
+
+            if (readVideos && !Thread.currentThread().isInterrupted()) {
+                counts[1] = readMediaPage(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        true, 0, found);
+            } else {
+                counts[1] = 0;
+            }
+
+            if (Thread.currentThread().isInterrupted()) return;
+
+            Collections.sort(found, (a, b) ->
+                    Long.compare(b.date, a.date));
+
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()
+                        || requestId != galleryRequestId || grid == null) {
+                    return;
+                }
+
+                media.clear();
+                media.addAll(found);
+
+                imageOffset = counts[0] >= 0 ? counts[0] : 0;
+                videoOffset = counts[1] >= 0 ? counts[1] : 0;
+
+                // Keep failed collections retryable.
+                imageHasMore = readImages &&
+                        (counts[0] < 0 || counts[0] == GALLERY_PAGE_SIZE);
+                videoHasMore = readVideos &&
+                        (counts[1] < 0 || counts[1] == GALLERY_PAGE_SIZE);
+
+                isLoadingMore = false;
+
+                if (counts[0] < 0 || counts[1] < 0) {
+                    Toast.makeText(this,
+                            "কিছু মিডিয়া লোড হয়নি। আরও দেখুন চাপ দিয়ে আবার চেষ্টা করো।",
+                            Toast.LENGTH_LONG).show();
+                }
+
+                renderGrid();
+            });
+        });
+    }
+
+    private void loadMoreGallery() {
+        if (isLoadingMore || (!imageHasMore && !videoHasMore)) return;
+
+        isLoadingMore = true;
+        if (countText != null) {
+            countText.setText("আরও মিডিয়া লোড হচ্ছে...");
+        }
         renderGrid();
+
+        final int requestId = galleryRequestId;
+        final int nextImageOffset = imageOffset;
+        final int nextVideoOffset = videoOffset;
+        final boolean loadImages = imageHasMore;
+        final boolean loadVideos = videoHasMore;
+
+        // Existing media snapshot: sorting happens off the UI thread.
+        final ArrayList<MediaFile> merged = new ArrayList<>(media);
+
+        galleryTask = galleryExecutor.submit(() -> {
+            ArrayList<MediaFile> found = new ArrayList<>();
+            int[] counts = {-1, -1};
+
+            if (loadImages && !Thread.currentThread().isInterrupted()) {
+                counts[0] = readMediaPage(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        false, nextImageOffset, found);
+            }
+
+            if (loadVideos && !Thread.currentThread().isInterrupted()) {
+                counts[1] = readMediaPage(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        true, nextVideoOffset, found);
+            }
+
+            if (Thread.currentThread().isInterrupted()) return;
+
+            merged.addAll(found);
+            Collections.sort(merged, (a, b) ->
+                    Long.compare(b.date, a.date));
+
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()
+                        || requestId != galleryRequestId || grid == null) {
+                    return;
+                }
+
+                media.clear();
+                media.addAll(merged);
+
+                if (counts[0] >= 0) {
+                    imageOffset += counts[0];
+                    imageHasMore = counts[0] == GALLERY_PAGE_SIZE;
+                } else {
+                    imageHasMore = loadImages;
+                }
+
+                if (counts[1] >= 0) {
+                    videoOffset += counts[1];
+                    videoHasMore = counts[1] == GALLERY_PAGE_SIZE;
+                } else {
+                    videoHasMore = loadVideos;
+                }
+
+                isLoadingMore = false;
+
+                if ((loadImages && counts[0] < 0) ||
+                        (loadVideos && counts[1] < 0)) {
+                    Toast.makeText(this,
+                            "কিছু মিডিয়া লোড হয়নি। আবার চেষ্টা করো।",
+                            Toast.LENGTH_SHORT).show();
+                }
+
+                renderGrid();
+            });
+        });
     }
 
-    private boolean hasPermission(String permission) {
-        if (Build.VERSION.SDK_INT < 23) return true;
-        return ContextCompat.checkSelfPermission(this, permission)
-                == PackageManager.PERMISSION_GRANTED;
-    }
-
-    private void readMedia(Uri collection, boolean isVideo) {
+    private int readMediaPage(Uri collection, boolean isVideo,
+            int offset, ArrayList<MediaFile> destination) {
         String[] projection = {
                 MediaStore.MediaColumns._ID,
                 MediaStore.MediaColumns.DISPLAY_NAME,
@@ -254,11 +433,29 @@ public class MainActivity extends Activity {
 
         Cursor cursor = null;
         try {
-            cursor = getContentResolver().query(
-                    collection, projection, null, null,
-                    MediaStore.MediaColumns.DATE_ADDED + " DESC");
+            if (Build.VERSION.SDK_INT >= 26) {
+                Bundle args = new Bundle();
+                args.putInt(
+                        android.content.ContentResolver.QUERY_ARG_LIMIT,
+                        GALLERY_PAGE_SIZE);
+                args.putInt(
+                        android.content.ContentResolver.QUERY_ARG_OFFSET,
+                        offset);
+                args.putString(
+                        android.content.ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
+                        MediaStore.MediaColumns.DATE_ADDED
+                                + " DESC, " + MediaStore.MediaColumns._ID + " DESC");
 
-            if (cursor == null) return;
+                cursor = getContentResolver().query(
+                        collection, projection, args, null);
+            } else {
+                cursor = getContentResolver().query(
+                        collection, projection, null, null,
+                        MediaStore.MediaColumns.DATE_ADDED
+                                + " DESC, " + MediaStore.MediaColumns._ID + " DESC");
+            }
+
+            if (cursor == null) return -1;
 
             int idCol = cursor.getColumnIndexOrThrow(
                     MediaStore.MediaColumns._ID);
@@ -267,20 +464,46 @@ public class MainActivity extends Activity {
             int dateCol = cursor.getColumnIndexOrThrow(
                     MediaStore.MediaColumns.DATE_ADDED);
 
-            while (cursor.moveToNext()) {
+            if (Build.VERSION.SDK_INT < 26) {
+                int skipped = 0;
+                while (skipped < offset
+                        && !Thread.currentThread().isInterrupted()
+                        && cursor.moveToNext()) {
+                    skipped++;
+                }
+                if (skipped < offset) return 0;
+            }
+
+            int loaded = 0;
+            while (loaded < GALLERY_PAGE_SIZE
+                    && !Thread.currentThread().isInterrupted()
+                    && cursor.moveToNext()) {
                 long id = cursor.getLong(idCol);
                 String name = cursor.getString(nameCol);
                 long date = cursor.getLong(dateCol);
 
                 Uri uri = ContentUris.withAppendedId(collection, id);
-                media.add(new MediaFile(uri, name, isVideo, date));
+                destination.add(new MediaFile(uri, name, isVideo, date));
+                loaded++;
             }
-        } catch (Exception e) {
-            Toast.makeText(this, "Gallery পড়তে সমস্যা হয়েছে",
-                    Toast.LENGTH_SHORT).show();
+            return loaded;
+        } catch (Exception ignored) {
+            return -1;
         } finally {
-            if (cursor != null) cursor.close();
+            if (cursor != null) {
+                try {
+                    cursor.close();
+                } catch (Exception ignored) {
+                    // Ignore provider cleanup errors.
+                }
+            }
         }
+    }
+
+    private boolean hasPermission(String permission) {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        return ContextCompat.checkSelfPermission(this, permission)
+                == PackageManager.PERMISSION_GRANTED;
     }
 
     private void renderGrid() {
@@ -307,9 +530,10 @@ public class MainActivity extends Activity {
         }
 
         int columns = 3;
+        int displayCount = Math.min(visible.size(), shownMediaCount);
         LinearLayout row = null;
 
-        for (int i = 0; i < visible.size(); i++) {
+        for (int i = 0; i < displayCount; i++) {
             if (i % columns == 0) {
                 row = new LinearLayout(this);
                 row.setGravity(Gravity.TOP);
@@ -321,7 +545,7 @@ public class MainActivity extends Activity {
                     new LinearLayout.LayoutParams(0, dp(122), 1));
         }
 
-        int remainder = visible.size() % columns;
+        int remainder = displayCount % columns;
         if (row != null && remainder != 0) {
             for (int i = remainder; i < columns; i++) {
                 row.addView(new View(this),
@@ -329,7 +553,32 @@ public class MainActivity extends Activity {
             }
         }
 
-        countText.setText("নির্বাচিত: " + selected.size() + " টি");
+        if (displayCount < visible.size()
+                || imageHasMore || videoHasMore || isLoadingMore) {
+            String moreLabel = isLoadingMore
+                    ? "লোড হচ্ছে..."
+                    : (displayCount < visible.size()
+                    ? "আরও দেখুন (" + (visible.size() - displayCount) + ")"
+                    : "আরও মিডিয়া লোড করো");
+
+            Button more = button(moreLabel, panel, white);
+            more.setEnabled(!isLoadingMore);
+            more.setOnClickListener(v -> {
+                if (displayCount < visible.size()) {
+                    shownMediaCount = Math.min(
+                            visible.size(), shownMediaCount + GALLERY_PAGE_SIZE);
+                    renderGrid();
+                } else {
+                    loadMoreGallery();
+                }
+            });
+            grid.addView(more);
+        }
+
+        if (countText != null) {
+            countText.setText("নির্বাচিত: " + selected.size()
+                    + " টি | মিডিয়া: " + media.size());
+        }
     }
 
     private View mediaTile(MediaFile item) {
@@ -339,27 +588,55 @@ public class MainActivity extends Activity {
 
         ImageView image = new ImageView(this);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setBackgroundColor(Color.DKGRAY);
+
+        final String key = item.uri.toString();
+        image.setTag(key);
         tile.addView(image, new FrameLayout.LayoutParams(-1, -1));
 
-        try {
-            Bitmap bitmap;
-            if (Build.VERSION.SDK_INT >= 29) {
-                bitmap = getContentResolver().loadThumbnail(
-                        item.uri, new Size(dp(120), dp(120)), null);
-            } else if (item.video) {
-                bitmap = MediaStore.Video.Thumbnails.getThumbnail(
-                        getContentResolver(),
-                        Long.parseLong(item.uri.getLastPathSegment()),
-                        MediaStore.Video.Thumbnails.MINI_KIND, null);
-            } else {
-                bitmap = MediaStore.Images.Thumbnails.getThumbnail(
-                        getContentResolver(),
-                        Long.parseLong(item.uri.getLastPathSegment()),
-                        MediaStore.Images.Thumbnails.MINI_KIND, null);
+        Bitmap cached = thumbnailCache.get(key);
+        if (cached != null && !cached.isRecycled()) {
+            image.setImageBitmap(cached);
+        } else {
+            try {
+                thumbnailExecutor.execute(() -> {
+                    try {
+                        Bitmap bitmap;
+                        if (Build.VERSION.SDK_INT >= 29) {
+                            bitmap = getContentResolver().loadThumbnail(
+                                    item.uri, new Size(120, 120), null);
+                        } else {
+                            long id = ContentUris.parseId(item.uri);
+                            if (item.video) {
+                                bitmap = MediaStore.Video.Thumbnails.getThumbnail(
+                                        getContentResolver(), id,
+                                        MediaStore.Video.Thumbnails.MINI_KIND,
+                                        null);
+                            } else {
+                                bitmap = MediaStore.Images.Thumbnails.getThumbnail(
+                                        getContentResolver(), id,
+                                        MediaStore.Images.Thumbnails.MINI_KIND,
+                                        null);
+                            }
+                        }
+
+                        if (bitmap != null && !bitmap.isRecycled()) {
+                            thumbnailCache.put(key, bitmap);
+                            image.post(() -> {
+                                if (key.equals(image.getTag())
+                                        && !isFinishing() && !isDestroyed()
+                                        && !bitmap.isRecycled()) {
+                                    image.setImageBitmap(bitmap);
+                                }
+                            });
+                        }
+                    } catch (Exception ignored) {
+                        // Keep placeholder when thumbnail is unavailable.
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                // Never block the UI when thumbnail queue is full.
             }
-            if (bitmap != null) image.setImageBitmap(bitmap);
-        } catch (Exception ignored) {
-            image.setBackgroundColor(Color.DKGRAY);
         }
 
         TextView type = text(item.video ? "▶ VIDEO" : "PHOTO",
@@ -367,13 +644,14 @@ public class MainActivity extends Activity {
         type.setPadding(dp(5), dp(3), dp(5), dp(3));
         type.setBackground(round(Color.rgb(0, 0, 0), 5));
         FrameLayout.LayoutParams typeParams =
-                new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.LEFT);
+                new FrameLayout.LayoutParams(-2, -2,
+                        Gravity.BOTTOM | Gravity.LEFT);
         tile.addView(type, typeParams);
 
-        TextView check = text(selected.contains(item.uri.toString())
-                ? "✓" : "＋", 18, white, true);
+        TextView check = text(selected.contains(key) ? "✓" : "＋",
+                18, white, true);
         check.setGravity(Gravity.CENTER);
-        check.setBackground(round(selected.contains(item.uri.toString())
+        check.setBackground(round(selected.contains(key)
                 ? purple : Color.rgb(50, 55, 70), 30));
         FrameLayout.LayoutParams checkParams =
                 new FrameLayout.LayoutParams(dp(32), dp(32),
@@ -382,7 +660,6 @@ public class MainActivity extends Activity {
         tile.addView(check, checkParams);
 
         tile.setOnClickListener(v -> {
-            String key = item.uri.toString();
             if (selected.contains(key)) selected.remove(key);
             else selected.add(key);
             renderGrid();
@@ -415,11 +692,23 @@ public class MainActivity extends Activity {
     }
 
     private void addSelected() {
-        int added = 0;
+        if (isAddingSelected) return;
 
+        final ArrayList<MediaFile> chosen = new ArrayList<>();
         for (MediaFile item : media) {
-            if (!selected.contains(item.uri.toString())) continue;
+            if (selected.contains(item.uri.toString())) {
+                chosen.add(item);
+            }
+        }
 
+        if (chosen.isEmpty()) {
+            Toast.makeText(this, "নতুন মিডিয়া নির্বাচন করো",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final ArrayList<MediaFile> candidates = new ArrayList<>();
+        for (MediaFile item : chosen) {
             boolean exists = false;
             for (TimelineEngine.Track track : timelineEngine.tracks) {
                 for (TimelineEngine.Clip old : track.clips) {
@@ -430,42 +719,70 @@ public class MainActivity extends Activity {
                 }
                 if (exists) break;
             }
-
-            if (exists) continue;
-
-            String type = item.video
-                    ? TimelineEngine.VIDEO : TimelineEngine.PHOTO;
-            long mediaDuration = item.video
-                    ? getVideoDurationMs(item.uri) : Long.MAX_VALUE;
-            long duration = item.video
-                    ? (mediaDuration > 0 ? mediaDuration : 10000L)
-                    : 5000L;
-
-            TimelineEngine.Clip clip = new TimelineEngine.Clip(
-                    item.uri.toString(), type, item.name,
-                    item.uri, timelineEngine.getTrackDurationMs(type), duration,
-                    mediaDuration > 0 ? mediaDuration : Long.MAX_VALUE);
-
-            if (timelineEngine.addClip(type, clip)) {
-                selectedClipId = clip.id;
-                added++;
-            }
+            if (!exists) candidates.add(item);
         }
 
-        selected.clear();
-
-        if (added == 0) {
+        if (candidates.isEmpty()) {
+            selected.clear();
             Toast.makeText(this, "নতুন মিডিয়া নির্বাচন করো",
                     Toast.LENGTH_SHORT).show();
-        } else {
-            Toast.makeText(this, added + " টি মিডিয়া Timeline-এ যোগ হয়েছে",
-                    Toast.LENGTH_SHORT).show();
-            showEditor();
+            renderGrid();
+            return;
         }
+
+        isAddingSelected = true;
+        Toast.makeText(this, "মিডিয়া প্রস্তুত হচ্ছে...",
+                Toast.LENGTH_SHORT).show();
+
+        mediaInfoExecutor.execute(() -> {
+            ArrayList<Long> durations = new ArrayList<>();
+            for (MediaFile item : candidates) {
+                durations.add(item.video
+                        ? getVideoDurationMs(item.uri) : Long.MAX_VALUE);
+            }
+
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+
+                int added = 0;
+                for (int i = 0; i < candidates.size(); i++) {
+                    MediaFile item = candidates.get(i);
+                    long mediaDuration = durations.get(i);
+                    String type = item.video
+                            ? TimelineEngine.VIDEO : TimelineEngine.PHOTO;
+                    long duration = item.video
+                            ? (mediaDuration > 0 ? mediaDuration : 10000L)
+                            : 5000L;
+
+                    TimelineEngine.Clip clip = new TimelineEngine.Clip(
+                            item.uri.toString(), type, item.name,
+                            item.uri, timelineEngine.getTrackDurationMs(type),
+                            duration,
+                            mediaDuration > 0
+                                    ? mediaDuration : Long.MAX_VALUE);
+
+                    if (timelineEngine.addClip(type, clip)) {
+                        selectedClipId = clip.id;
+                        added++;
+                    }
+                }
+
+                selected.clear();
+                isAddingSelected = false;
+
+                if (added > 0) {
+                    Toast.makeText(this, added
+                            + " টি মিডিয়া Timeline-এ যোগ হয়েছে",
+                            Toast.LENGTH_SHORT).show();
+                    showEditor();
+                } else {
+                    Toast.makeText(this, "মিডিয়া যোগ করা যায়নি",
+                            Toast.LENGTH_SHORT).show();
+                    renderGrid();
+                }
+            });
+        });
     }
-
-
-
     private void showTimelineTrack(TimelineEngine.Track dataTrack) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -955,6 +1272,8 @@ public class MainActivity extends Activity {
     }
 
     private void page() {
+        grid = null;
+        countText = null;
         if (player != null) player.pause();
         if (playerView != null) {
             playerView.setPlayer(null);
@@ -1010,10 +1329,21 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        galleryRequestId++;
+        if (galleryTask != null) {
+            galleryTask.cancel(true);
+            galleryTask = null;
+        }
+        galleryExecutor.shutdownNow();
+        mediaInfoExecutor.shutdownNow();
+        thumbnailExecutor.shutdownNow();
+        thumbnailCache.evictAll();
+
         if (player != null) {
             player.release();
             player = null;
         }
+
         super.onDestroy();
     }
 }
