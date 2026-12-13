@@ -73,7 +73,7 @@ public final class TimelineCanvasView extends View {
                         float old = pxPerSecond;
                         float factor = detector.getScaleFactor();
 
-                        pxPerSecond = Math.max(12 * d,
+                        pxPerSecond = Math.max(0.0001f * d,
                                 Math.min(240 * d, pxPerSecond * factor));
 
                         float focus = detector.getFocusX() - labelW + scrollX;
@@ -130,7 +130,7 @@ public final class TimelineCanvasView extends View {
         float seconds = duration / 1000f;
         float target = available / Math.max(1, seconds);
 
-        pxPerSecond = Math.max(12 * d,
+        pxPerSecond = Math.max(0.0001f * d,
                 Math.min(240 * d, target));
 
         scrollX = 0;
@@ -140,7 +140,7 @@ public final class TimelineCanvasView extends View {
 
     private void setZoom(float value, float focusX) {
         float old = pxPerSecond;
-        pxPerSecond = Math.max(12 * d,
+        pxPerSecond = Math.max(0.0001f * d,
                 Math.min(240 * d, value));
 
         float timeAtFocus = focusX - labelW + scrollX;
@@ -175,6 +175,11 @@ public final class TimelineCanvasView extends View {
 
     private String time(long ms) {
         long seconds = ms / 1000;
+        if (seconds >= 3600) {
+            return String.format(Locale.US, "%d:%02d:%02d",
+                    seconds / 3600, (seconds % 3600) / 60,
+                    seconds % 60);
+        }
         return String.format(Locale.US, "%d:%02d",
                 seconds / 60, seconds % 60);
     }
@@ -207,7 +212,10 @@ public final class TimelineCanvasView extends View {
                 fill(0xFF202B40));
 
         long end = Math.max(engine.getDurationMs(), 30000);
-        long step = pxPerSecond < 24 * d ? 5
+        long step = pxPerSecond < 0.5f * d ? 3600
+                : pxPerSecond < 2 * d ? 600
+                : pxPerSecond < 6 * d ? 60
+                : pxPerSecond < 24 * d ? 5
                 : pxPerSecond < 55 * d ? 2 : 1;
 
         for (long seconds = 0;
@@ -354,8 +362,8 @@ public final class TimelineCanvasView extends View {
         for (int i = track.clips.size() - 1; i >= 0; i--) {
             TimelineEngine.Clip clip = track.clips.get(i);
 
-            if (x >= xAt(clip.startMs)
-                    && x <= xAt(clip.endMs())) {
+            if (x >= xAt(clipStart(clip))
+                    && x <= xAt(clipEnd(clip))) {
                 return clip;
             }
         }

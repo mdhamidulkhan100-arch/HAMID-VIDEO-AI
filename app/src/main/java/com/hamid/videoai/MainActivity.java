@@ -745,21 +745,25 @@ public class MainActivity extends Activity {
                 if (isFinishing() || isDestroyed()) return;
 
                 int added = 0;
+                int durationFailed = 0;
                 for (int i = 0; i < candidates.size(); i++) {
                     MediaFile item = candidates.get(i);
                     long mediaDuration = durations.get(i);
+
+                    if (item.video && mediaDuration <= 0) {
+                        durationFailed++;
+                        continue;
+                    }
+
                     String type = item.video
                             ? TimelineEngine.VIDEO : TimelineEngine.PHOTO;
-                    long duration = item.video
-                            ? (mediaDuration > 0 ? mediaDuration : 10000L)
-                            : 5000L;
+                    long duration = item.video ? mediaDuration : 5000L;
 
                     TimelineEngine.Clip clip = new TimelineEngine.Clip(
                             item.uri.toString(), type, item.name,
                             item.uri, timelineEngine.getTrackDurationMs(type),
                             duration,
-                            mediaDuration > 0
-                                    ? mediaDuration : Long.MAX_VALUE);
+                            item.video ? mediaDuration : Long.MAX_VALUE);
 
                     if (timelineEngine.addClip(type, clip)) {
                         selectedClipId = clip.id;
@@ -771,13 +775,21 @@ public class MainActivity extends Activity {
                 isAddingSelected = false;
 
                 if (added > 0) {
-                    Toast.makeText(this, added
-                            + " টি মিডিয়া Timeline-এ যোগ হয়েছে",
-                            Toast.LENGTH_SHORT).show();
+                    String message = added
+                            + " টি মিডিয়া Timeline-এ যোগ হয়েছে";
+                    if (durationFailed > 0) {
+                        message += "। " + durationFailed
+                                + " টি ভিডিওর Duration পড়া যায়নি";
+                    }
+                    Toast.makeText(this, message,
+                            Toast.LENGTH_LONG).show();
                     showEditor();
                 } else {
-                    Toast.makeText(this, "মিডিয়া যোগ করা যায়নি",
-                            Toast.LENGTH_SHORT).show();
+                    String message = durationFailed > 0
+                            ? "ভিডিওর আসল Duration পড়া যায়নি। আবার চেষ্টা করো।"
+                            : "মিডিয়া যোগ করা যায়নি";
+                    Toast.makeText(this, message,
+                            Toast.LENGTH_LONG).show();
                     renderGrid();
                 }
             });
