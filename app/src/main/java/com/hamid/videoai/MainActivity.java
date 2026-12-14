@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
-        showEditor();
+        showHome();
     }
 
     private void checkPermission() {
@@ -181,6 +181,64 @@ public class MainActivity extends Activity {
                         android.widget.Toast.LENGTH_LONG).show();
             }
         }
+    }
+
+    private void showHome() {
+        page();
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = text("HAMID VIDEO AI", 22, white, true);
+        header.addView(title, new LinearLayout.LayoutParams(
+                0, dp(55), 1));
+
+        TextView version = text("VIDEO EDITOR", 10, purple, true);
+        header.addView(version);
+        root.addView(header);
+
+        gap(18);
+
+        root.addView(text("তোমার ভিডিও এডিটিং স্টুডিও", 21, white, true));
+        root.addView(text("ভিডিও ও ছবি দিয়ে নতুন প্রজেক্ট তৈরি করো",
+                13, muted, false));
+
+        gap(20);
+
+        Button newProject = button("＋  New Project", purple, white);
+        newProject.setTextSize(17);
+        newProject.setOnClickListener(v -> showGallery());
+        root.addView(newProject, new LinearLayout.LayoutParams(
+                -1, dp(58)));
+
+        gap(22);
+
+        LinearLayout preview = new LinearLayout(this);
+        preview.setOrientation(LinearLayout.VERTICAL);
+        preview.setGravity(Gravity.CENTER);
+        preview.setPadding(dp(16), dp(25), dp(16), dp(25));
+        preview.setBackground(round(panel, 14));
+
+        TextView icon = text("▶", 38, purple, true);
+        icon.setGravity(Gravity.CENTER);
+        preview.addView(icon);
+
+        TextView previewTitle = text("তোমার প্রজেক্ট এখানে শুরু হবে",
+                16, white, true);
+        previewTitle.setGravity(Gravity.CENTER);
+        preview.addView(previewTitle);
+
+        TextView previewInfo = text(
+                "New Project চাপ দিয়ে Gallery থেকে ভিডিও বা ছবি নির্বাচন করো।",
+                12, muted, false);
+        previewInfo.setGravity(Gravity.CENTER);
+        preview.addView(previewInfo);
+
+        root.addView(preview, new LinearLayout.LayoutParams(
+                -1, dp(190)));
+
+        gap(18);
+        root.addView(text("EDIT • CREATE • EXPORT", 11, muted, true));
     }
 
     private void showGallery() {
