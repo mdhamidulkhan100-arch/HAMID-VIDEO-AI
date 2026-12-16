@@ -94,6 +94,8 @@ public class MainActivity extends Activity {
     private PlayerView playerView;
     private ImageView previewImage;
     private TextView jarvisStatus;
+    private com.hamid.videoai.nexus.NexusMusicEngine nexusMusic;
+    private boolean nexusMusicEnabled = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private String selectedClipId = null;
     private long playheadMs = 0;
@@ -279,10 +281,192 @@ public class MainActivity extends Activity {
         root.addView(jarvisCard, new LinearLayout.LayoutParams(-1, -2));
         checkLocalAiStatus();
 
+        gap(14);
+        Button musicButton = button("♫  NEXUS MUSIC PLAYER",
+                Color.rgb(105, 75, 160), white);
+        root.addView(musicButton, new LinearLayout.LayoutParams(-1, dp(54)));
+        musicButton.setOnClickListener(v -> showNexusMusic());
+
         gap(18);
         root.addView(text("EDIT • CREATE • EXPORT", 11, muted, true));
     }
 
+
+
+    private void showNexusMusic() {
+        page();
+
+        TextView back = text("‹  BACK TO HOME", 14, muted, true);
+        back.setPadding(dp(4), dp(10), dp(4), dp(10));
+        back.setOnClickListener(v -> {
+            if (nexusMusic != null) nexusMusic.stop();
+            nexusMusicEnabled = false;
+            showHome();
+        });
+        root.addView(back);
+
+        gap(16);
+
+        TextView heading = text("NEXUS", 30, white, true);
+        heading.setGravity(Gravity.CENTER);
+        root.addView(heading);
+
+        TextView subtitle = text("CINEMATIC AI MUSIC EXPERIENCE",
+                11, Color.rgb(220, 180, 105), true);
+        subtitle.setGravity(Gravity.CENTER);
+        root.addView(subtitle);
+
+        gap(20);
+
+        LinearLayout playerCard = new LinearLayout(this);
+        playerCard.setOrientation(LinearLayout.VERTICAL);
+        playerCard.setGravity(Gravity.CENTER);
+        playerCard.setPadding(dp(18), dp(24), dp(18), dp(24));
+
+        GradientDrawable musicBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(37, 35, 75),
+                        Color.rgb(18, 24, 43),
+                        Color.rgb(45, 31, 67)});
+        musicBg.setCornerRadius(dp(20));
+        playerCard.setBackground(musicBg);
+
+        TextView symbol = text("♫", 58,
+                Color.rgb(224, 184, 112), true);
+        symbol.setGravity(Gravity.CENTER);
+        playerCard.addView(symbol);
+
+        TextView trackName = text("NEXUS • AMBIENT", 17, white, true);
+        trackName.setGravity(Gravity.CENTER);
+        playerCard.addView(trackName);
+
+        TextView trackInfo = text("Original synthesized soundscape",
+                11, muted, false);
+        trackInfo.setGravity(Gravity.CENTER);
+        playerCard.addView(trackInfo);
+
+        root.addView(playerCard, new LinearLayout.LayoutParams(-1, dp(190)));
+
+        gap(16);
+
+        TextView status = text(
+                nexusMusicEnabled ? "♫  MUSIC PLAYING" : "◉  MUSIC PAUSED",
+                13, Color.rgb(220, 180, 105), true);
+        status.setGravity(Gravity.CENTER);
+        root.addView(status);
+
+        gap(8);
+
+        Button toggle = button(
+                nexusMusicEnabled ? "Ⅱ  TURN MUSIC OFF" : "▶  TURN MUSIC ON",
+                purple, white);
+        root.addView(toggle, new LinearLayout.LayoutParams(-1, dp(52)));
+
+        toggle.setOnClickListener(v -> {
+            if (nexusMusic == null) {
+                nexusMusic = new com.hamid.videoai.nexus.NexusMusicEngine();
+            }
+
+            if (nexusMusicEnabled) {
+                nexusMusic.stop();
+                nexusMusicEnabled = false;
+            } else {
+                nexusMusic.start();
+                nexusMusicEnabled = nexusMusic.isPlaying();
+            }
+            showNexusMusic();
+        });
+
+        gap(18);
+        root.addView(text("MASTER VOLUME", 12,
+                Color.rgb(220, 184, 120), true));
+
+        SeekBar volume = new SeekBar(this);
+        volume.setMax(100);
+        volume.setProgress(35);
+        root.addView(volume);
+        volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                if (nexusMusic != null) nexusMusic.setVolume(value / 100f);
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
+
+        gap(12);
+        root.addView(text("SOUND TONE CONTROL", 12,
+                Color.rgb(220, 184, 120), true));
+
+        root.addView(text("BASS", 11, muted, false));
+        SeekBar bass = new SeekBar(this);
+        bass.setMax(100);
+        bass.setProgress(65);
+        root.addView(bass);
+        bass.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                if (nexusMusic != null) nexusMusic.setBass(value / 100f);
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
+
+        root.addView(text("TREBLE", 11, muted, false));
+        SeekBar treble = new SeekBar(this);
+        treble.setMax(100);
+        treble.setProgress(35);
+        root.addView(treble);
+        treble.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                if (nexusMusic != null) nexusMusic.setTreble(value / 100f);
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
+
+        gap(18);
+        root.addView(text("AI SOUND STATES", 13,
+                Color.rgb(220, 184, 120), true));
+
+        String[] states = {
+                "✦  AI STARTUP",
+                "◉  LISTENING",
+                "◇  THINKING",
+                "⚙  PROCESSING",
+                "✓  SUCCESS"
+        };
+
+        int[] stateIds = {1, 2, 3, 4, 5};
+
+        for (int i = 0; i < states.length; i++) {
+            final int stateId = stateIds[i];
+            Button stateButton = button(states[i],
+                    Color.rgb(48, 43, 76), white);
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(-1, dp(46));
+            params.topMargin = dp(7);
+            root.addView(stateButton, params);
+
+            stateButton.setOnClickListener(v -> {
+                if (nexusMusic == null) {
+                    nexusMusic = new com.hamid.videoai.nexus.NexusMusicEngine();
+                }
+                if (!nexusMusic.isPlaying()) {
+                    nexusMusic.start();
+                    nexusMusicEnabled = nexusMusic.isPlaying();
+                }
+                if (nexusMusicEnabled) nexusMusic.playState(stateId);
+                showNexusMusic();
+            });
+        }
+
+        gap(18);
+        TextView note = text(
+                "Music player screen • Original synthesized audio • "
+                + "Bass and Treble controls",
+                10, muted, false);
+        note.setGravity(Gravity.CENTER);
+        root.addView(note);
+    }
 
     private void startLocalAiServer() {
         if (jarvisStatus == null) return;
@@ -1537,6 +1721,11 @@ public class MainActivity extends Activity {
         if (player != null) {
             player.release();
             player = null;
+        }
+
+        if (nexusMusic != null) {
+            nexusMusic.stop();
+            nexusMusic = null;
         }
 
         super.onDestroy();
