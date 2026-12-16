@@ -347,6 +347,7 @@ public class MainActivity extends Activity {
     }
 
 
+    private void showGallery() {
         page();
 
         LinearLayout header = new LinearLayout(this);
