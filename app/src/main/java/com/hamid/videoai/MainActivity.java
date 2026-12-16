@@ -5,6 +5,7 @@ import android.media.MediaMetadataRetriever;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ContentUris;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -15,6 +16,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Size;
 import android.util.LruCache;
@@ -38,6 +41,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 @UnstableApi
 public class MainActivity extends Activity {
@@ -88,6 +93,8 @@ public class MainActivity extends Activity {
     private ExoPlayer player;
     private PlayerView playerView;
     private ImageView previewImage;
+    private TextView jarvisStatus;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private String selectedClipId = null;
     private long playheadMs = 0;
     private TextView timelineInfo;
@@ -237,11 +244,109 @@ public class MainActivity extends Activity {
         root.addView(preview, new LinearLayout.LayoutParams(
                 -1, dp(190)));
 
+
+        gap(18);
+
+        LinearLayout jarvisCard = new LinearLayout(this);
+        jarvisCard.setOrientation(LinearLayout.VERTICAL);
+        jarvisCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        jarvisCard.setBackground(round(panel, 14));
+
+        jarvisCard.addView(text("✦  JARVIS AI ASSISTANT", 17, white, true));
+        jarvisCard.addView(text("তোমার ফোনের Local AI সহকারী", 12, muted, false));
+
+        jarvisStatus = text("সার্ভারের অবস্থা পরীক্ষা হচ্ছে...", 12, muted, false);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, -2);
+        sp.topMargin = dp(10);
+        jarvisCard.addView(jarvisStatus, sp);
+
+        Button startAi = button("▶  Start Local AI", purple, white);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, dp(50));
+        bp.topMargin = dp(12);
+        jarvisCard.addView(startAi, bp);
+        startAi.setOnClickListener(v -> startLocalAiServer());
+
+        root.addView(jarvisCard, new LinearLayout.LayoutParams(-1, -2));
+        checkLocalAiStatus();
+
         gap(18);
         root.addView(text("EDIT • CREATE • EXPORT", 11, muted, true));
     }
 
-    private void showGallery() {
+
+    private void startLocalAiServer() {
+        if (jarvisStatus == null) return;
+        jarvisStatus.setText("Termux-এ Local AI চালু হচ্ছে...");
+
+        try {
+            Intent intent = new Intent();
+            intent.setClassName("com.termux",
+                    "com.termux.app.RunCommandService");
+            intent.setAction("com.termux.RUN_COMMAND");
+            intent.putExtra("com.termux.RUN_COMMAND_PATH",
+                    "/data/data/com.termux/files/home/.termux/hamid-video-ai-server.sh");
+            intent.putExtra("com.termux.RUN_COMMAND_ARGUMENTS",
+                    new String[]{});
+            intent.putExtra("com.termux.RUN_COMMAND_WORKDIR",
+                    "/data/data/com.termux/files/home");
+            intent.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+            startService(intent);
+
+            jarvisStatus.setText("সার্ভার চালুর অনুরোধ পাঠানো হয়েছে...");
+
+            new Thread(() -> {
+                for (int i = 0; i < 20; i++) {
+                    try { Thread.sleep(1500); }
+                    catch (InterruptedException e) { return; }
+
+                    if (isLocalAiOnline()) {
+                        mainHandler.post(() -> {
+                            if (jarvisStatus != null)
+                                jarvisStatus.setText("● Local AI Connected");
+                        });
+                        return;
+                    }
+                }
+                mainHandler.post(() -> {
+                    if (jarvisStatus != null)
+                        jarvisStatus.setText(
+                                "সার্ভার পাওয়া যায়নি। Termux log পরীক্ষা করুন।");
+                });
+            }).start();
+
+        } catch (Exception e) {
+            jarvisStatus.setText("Termux error: " + e.getMessage());
+        }
+    }
+
+    private boolean isLocalAiOnline() {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection)
+                    new URL("http://127.0.0.1:8080/health").openConnection();
+            c.setConnectTimeout(1800);
+            c.setReadTimeout(1800);
+            return c.getResponseCode() == 200;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private void checkLocalAiStatus() {
+        new Thread(() -> {
+            boolean online = isLocalAiOnline();
+            mainHandler.post(() -> {
+                if (jarvisStatus != null)
+                    jarvisStatus.setText(online
+                            ? "● Local AI Connected"
+                            : "○ Local AI বন্ধ আছে। Start Local AI চাপুন।");
+            });
+        }).start();
+    }
+
+
         page();
 
         LinearLayout header = new LinearLayout(this);
