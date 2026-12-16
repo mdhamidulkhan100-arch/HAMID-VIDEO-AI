@@ -266,6 +266,16 @@ public class MainActivity extends Activity {
         jarvisCard.addView(startAi, bp);
         startAi.setOnClickListener(v -> startLocalAiServer());
 
+        Button nexusBridge = button("LINK TERMUX • NEXUS", purple, white);
+        LinearLayout.LayoutParams nexusParams =
+            new LinearLayout.LayoutParams(-1, dp(50));
+        nexusParams.topMargin = dp(10);
+        jarvisCard.addView(nexusBridge, nexusParams);
+
+        nexusBridge.setOnClickListener(v ->
+            com.hamid.videoai.nexus.TermuxBridge.testConnection(this)
+        );
+
         root.addView(jarvisCard, new LinearLayout.LayoutParams(-1, -2));
         checkLocalAiStatus();
 
